@@ -2,7 +2,7 @@
 // Deploy only this directory as a separate public service, never the CRM.
 // Configuration is server-only. No message bodies, contacts or secrets are retained.
 import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
-import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply} from '../lib/training.mjs';
+import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,SECTORS} from '../lib/training.mjs';
 
 const project = 'studio-4254367347-1a796';
 const account = 'crm-whatsapp@studio-4254367347-1a796.iam.gserviceaccount.com';
@@ -103,7 +103,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     if(!escalate && withinAddressWindow && f.lastEventDigest?.stringValue===event) return candidate.body;
     const now=new Date().toISOString();
     const fields={
-      environment:{stringValue:'test'},sector:{stringValue:intent.review?'central_relacionamento':'agendamento'},
+      environment:{stringValue:'test'},sector:{stringValue:(intent.resistance&&!intent.address&&!intent.human&&!intent.review&&withinAddressWindow&&SECTORS.includes(f.sector?.stringValue))?f.sector.stringValue:candidate.sector},
       status:{stringValue:escalate?'pendente':'endereco_informado'},
       reason:{stringValue:escalate?(intent.human?'human_requested':intent.review?'unmatched_rule':'address_insistence'):'address_info'},
       lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},
@@ -315,12 +315,13 @@ async function handler(request) {
               for (const field of intake.missing) countIntake('missing_'+field);
             }
             const selected=selectKnowledgeReply(message,knowledge,(intake?.appointment || intake?.missing.length ? intake.draftReply : null));
-            triageCounts[selected.sector]=(triageCounts[selected.sector]??0)+1;
             const effective=selected.intent;
             const review=!selected.body&&safeForKnowledge(message)&&!effective.resistance;
+            const sector=review?systemSector(knowledge,'handoffReply'):selected.sector;
+            triageCounts[selected.sector]=(triageCounts[selected.sector]??0)+1;
             const body=review?knowledge.systemReplies.handoffReply:selected.body;
             const candidate=replyCandidate(message,body ?? (effective.resistance?'__handoff_check__':null),outbound);
-            if (candidate) replies.push({...candidate,body,intent:{...effective,review}});
+            if (candidate) replies.push({...candidate,body,sector,intent:{...effective,review}});
           }
         }
       }
