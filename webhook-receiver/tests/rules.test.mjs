@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {defaultKnowledge,validateKnowledge,simulateKnowledge} from '../lib/training.mjs';
+const original=defaultKnowledge();
+const k=defaultKnowledge();
+k.systemKeywords={asoForm:['encaminhamento de recém contratado'],addressReply:['coordenadas da unidade'],handoffReply:['quero uma pessoa de verdade']};
+k.sectors.financeiro.entries.push({id:'boleto',title:'Boleto',keywords:['segunda via de boleto'],synonyms:['reenviar cobrança','documento de cobrança'],response:'Resposta aprovada.',enabled:true});
+k.sectors.comercial.entries.push({id:'proposta',title:'Proposta',keywords:['proposta comercial'],synonyms:['documento de cobrança'],response:'Outra resposta.',enabled:true});
+k.sectors.financeiro.entries.push({id:'inactive',title:'Inativa',keywords:['inativada'],synonyms:['desligada'],response:'Não enviar.',enabled:false});
+const knowledge=validateKnowledge(k);
+for(const text of ['REENVIAR COBRANÇA','segunda via de boleto','Reenviar cobranca!'])assert.equal(simulateKnowledge(text,knowledge).body,'Resposta aprovada.');
+for(const text of ['Preciso do documento de cobrança','proposta comercial e reenviar cobrança','desligada','Qual a capital da França?','Não quero reenviar cobrança']){const r=simulateKnowledge(text,knowledge);assert.equal(r.body,knowledge.systemReplies.handoffReply,text);assert.equal(r.nextState,'human_active');}
+assert.equal(simulateKnowledge('Acabei de contratar uma pessoa e preciso encaminhá-la para os exames da empresa.',knowledge).body,knowledge.systemReplies.asoForm);
+assert.equal(simulateKnowledge('encaminhamento de recém contratado',knowledge).body,knowledge.systemReplies.asoForm);
+assert.equal(simulateKnowledge('Que cidades vocês atendem?',knowledge).body,knowledge.systemReplies.serviceInfo);
+assert.equal(simulateKnowledge('coordenadas da unidade',knowledge).nextState,'address_answered');
+assert.equal(simulateKnowledge('coordenadas da unidade',knowledge,'address_answered').nextState,'human_active');
+assert.equal(simulateKnowledge('quero uma pessoa de verdade',knowledge).nextState,'human_active');
+assert.equal(simulateKnowledge('reenviar cobrança',knowledge,'human_active').body,null);
+assert.deepEqual(validateKnowledge(original),original);
+assert.throws(()=>validateKnowledge({...k,systemKeywords:{asoForm:['a']}}));
+console.log('PASS: approval, synonyms, case/accent, ambiguity, disabled rules, unknown, human handoff, standard aliases, backward compatibility');
