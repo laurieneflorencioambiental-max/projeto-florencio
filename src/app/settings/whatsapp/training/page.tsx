@@ -83,9 +83,16 @@ export default function TrainingPage(){
         if(!prev)return prev;
         const merged=ruleFrom(prev,target,saved.knowledge);
         if(target.kind==='standard'&&saved.knowledge.systemKeywords)merged.systemKeywords={...saved.knowledge.systemKeywords,...merged.systemKeywords};
+        if(target.kind==='custom'){
+          const local=merged.sectors[target.sector].entries,savedEntries=saved.knowledge.sectors[target.sector].entries;
+          const byId=new Map(local.map(item=>[item.id,item]));
+          const savedIds=new Set(savedEntries.map(item=>item.id));
+          const ordered=savedEntries.flatMap(item=>{const present=byId.get(item.id);return present?[present]:[];});
+          merged.sectors[target.sector]={...merged.sectors[target.sector],entries:[...ordered,...local.filter(item=>!savedIds.has(item.id))]};
+        }
         return merged;
       });
-      setRuleStatus(prev=>({...prev,[id]:'Regra salva no rascunho. Ainda não está ativa no WhatsApp.'}));
+      setRuleStatus(prev=>({...prev,[id]:'Regra salva no rascunho. A versão ativa no WhatsApp não foi alterada.'}));
     }catch(e){setRuleStatus(prev=>({...prev,[id]:errorMessage(e)}));}finally{setBusy(false);}
   }
   async function testRule(target:Target){
@@ -93,7 +100,7 @@ export default function TrainingPage(){
     const id=targetId(target);
     const entry=target.kind==='custom'?knowledge.sectors[target.sector].entries.find(item=>item.id===target.id):undefined;
     const example=entry?(terms(entry.keywords)[0]??terms(entry.synonyms??[])[0]??''):target.kind==='standard'?standardExamples[target.key]:'';
-    const text=(ruleQuestions[id]??example).trim();
+    const text=ruleQuestions[id]?.trim()||example.trim();
     if(!text){setRuleStatus(prev=>({...prev,[id]:'Preencha uma palavra-chave ou uma mensagem de teste.'}));return;}
     setQuestion(text);setSimSource('draft');setSimState('new');setSimulation(null);
     setRuleStatus(prev=>({...prev,[id]:'Testando regra...'}));setBusy(true);
