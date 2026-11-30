@@ -19,3 +19,16 @@ assert.equal(simulateKnowledge('reenviar cobrança',knowledge,'human_active').bo
 assert.deepEqual(validateKnowledge(original),original);
 assert.throws(()=>validateKnowledge({...k,systemKeywords:{asoForm:['a']}}));
 console.log('PASS: approval, synonyms, case/accent, ambiguity, disabled rules, unknown, human handoff, standard aliases, backward compatibility');
+
+const assigned=validateKnowledge({...knowledge,systemSectors:{asoForm:'documentos',serviceInfo:'comercial',addressReply:'area_tecnica',handoffReply:'financeiro'}});
+assert.equal(simulateKnowledge('Quero agendar ASO',assigned).sector,'documentos');
+assert.equal(simulateKnowledge('encaminhamento de recém contratado',assigned).sector,'documentos');
+assert.equal(simulateKnowledge('Que cidades vocês atendem?',assigned).sector,'comercial');
+assert.equal(simulateKnowledge('coordenadas da unidade',assigned).sector,'area_tecnica');
+assert.equal(simulateKnowledge('coordenadas da unidade',assigned,'address_answered').sector,'area_tecnica');
+assert.equal(simulateKnowledge('quero uma pessoa de verdade',assigned).sector,'financeiro');
+assert.equal(simulateKnowledge('Qual a capital da França?',assigned).sector,'financeiro');
+assert.equal(simulateKnowledge('Quero falar com um atendente',original).sector,'central_relacionamento');
+assert.throws(()=>validateKnowledge({...knowledge,systemSectors:{asoForm:'invalid'}}));
+assert.throws(()=>validateKnowledge({...knowledge,systemSectors:{unknown:'financeiro'}}));
+console.log('PASS: standard sector links, aliases, handoff routing and legacy defaults');
