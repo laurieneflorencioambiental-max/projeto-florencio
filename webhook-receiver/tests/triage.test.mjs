@@ -229,3 +229,15 @@ assert.equal((await receiver.fetch(replySigned({...current('Quais os locais de a
 assert.equal(sends.at(-1).text.body,'Locais e horários atualizados no teste.');
 assert(!JSON.stringify(saved).includes('Resposta aprovada do financeiro.'));
 console.log('PASS: published training knowledge affects actual receiver and simulation; protected flows remain');
+
+// Published sector assignments must reach the actual test handoff record.
+publishedKnowledge=validateKnowledge({...knowledge,systemSectors:{handoffReply:'financeiro',addressReply:'area_tecnica'}});
+handoffs.get(handoffId).fields.status.stringValue='resolvido';
+assert.equal((await receiver.fetch(replySigned({...current('Quero falar com um atendente'),id:'wamid.sector-finance'}))).status,200);
+assert.equal(handoffs.get(handoffId).fields.sector.stringValue,'financeiro');
+handoffs.get(handoffId).fields.status.stringValue='resolvido';
+assert.equal((await receiver.fetch(replySigned({...current('Qual o endereço completo?'),id:'wamid.sector-tech-1'}))).status,200);
+assert.equal(handoffs.get(handoffId).fields.sector.stringValue,'area_tecnica');
+assert.equal((await receiver.fetch(replySigned({...current('Preciso do endereço agora, já pedi.'),id:'wamid.sector-tech-2'}))).status,200);
+assert.equal(handoffs.get(handoffId).fields.sector.stringValue,'area_tecnica');
+console.log('PASS: test webhook queues the assigned sector');
