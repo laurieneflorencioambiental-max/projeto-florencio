@@ -3,6 +3,7 @@ import {useEffect,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import {useAuth,useUser} from '@/firebase';
 import {signInWithEmailAndPassword,signOut} from 'firebase/auth';
+import {systemSector} from '../../../../../webhook-receiver/lib/training.mjs';
 import type {Knowledge,RuleEntry,Sector,ConversationState,Simulation,SystemReplies} from '../../../../../webhook-receiver/lib/training.mjs';
 import type {KnowledgeVersion} from '@/lib/whatsapp/training-storage.server';
 
@@ -23,6 +24,7 @@ function ruleFrom(base:Knowledge,target:Target,source:Knowledge):Knowledge{
     const aliases=terms(source.systemKeywords?.[target.key]??[]);
     const next={...base,systemReplies:{...base.systemReplies,[target.key]:source.systemReplies[target.key].trim()}};
     if(source.systemKeywords?.[target.key]!==undefined||base.systemKeywords?.[target.key]!==undefined)next.systemKeywords={...base.systemKeywords,[target.key]:aliases};
+    if(source.systemSectors?.[target.key]!==undefined||base.systemSectors?.[target.key]!==undefined)next.systemSectors={...base.systemSectors,[target.key]:systemSector(source,target.key)};
     return next;
   }
   const current=source.sectors[target.sector].entries.find(entry=>entry.id===target.id);
@@ -40,6 +42,7 @@ export default function TrainingPage(){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[authMessage,setAuthMessage]=useState('');
   const [question,setQuestion]=useState(''),[simulation,setSimulation]=useState<Simulation|null>(null),[simState,setSimState]=useState<ConversationState>('new');
   const [ruleStatus,setRuleStatus]=useState<Record<string,string>>({});
+  const [standardFilter,setStandardFilter]=useState<Sector|'all'>('all');
   const [editingStandard,setEditingStandard]=useState<Partial<Record<keyof SystemReplies,boolean>>>({});
   const [ruleQuestions,setRuleQuestions]=useState<Record<string,string>>({});
   const [simSource,setSimSource]=useState<'draft'|'published'>('draft');
@@ -51,7 +54,7 @@ export default function TrainingPage(){
   }
   async function load(signal?:AbortSignal){
     const data=await call(undefined,signal);if(signal?.aborted)return;
-    setDraft(data.draft);setPublished(data.published);setKnowledge(data.draft.knowledge);setMessage('');setRuleStatus({});setRuleQuestions({});setEditingStandard({});
+    setDraft(data.draft);setPublished(data.published);setKnowledge(data.draft.knowledge);setMessage('');setRuleStatus({});setRuleQuestions({});setEditingStandard({});setStandardFilter('all');
   }
   useEffect(()=>{setKnowledge(null);setDraft(null);setPublished(null);setAuthMessage('');setSimulation(null);
     if(!user)return;const ctrl=new AbortController();
@@ -84,6 +87,7 @@ export default function TrainingPage(){
         if(!prev)return prev;
         const merged=ruleFrom(prev,target,saved.knowledge);
         if(target.kind==='standard'&&saved.knowledge.systemKeywords)merged.systemKeywords={...saved.knowledge.systemKeywords,...merged.systemKeywords};
+        if(target.kind==='standard'&&saved.knowledge.systemSectors)merged.systemSectors={...saved.knowledge.systemSectors,...merged.systemSectors};
         if(target.kind==='custom'){
           const local=merged.sectors[target.sector].entries,savedEntries=saved.knowledge.sectors[target.sector].entries;
           const byId=new Map(local.map(item=>[item.id,item]));
@@ -112,7 +116,7 @@ export default function TrainingPage(){
       const response=result.result as Simulation;
       setSimulation(response);setSimState(response.nextState);
       const standardSources={asoForm:'aso_form',serviceInfo:'service_info',addressReply:'address',handoffReply:'handoff'};
-      const expected=target.kind==='custom'?response.entryId===target.id:response.source===standardSources[target.key]&&response.body===selected.systemReplies[target.key];
+      const expected=target.kind==='custom'?response.entryId===target.id:response.source===standardSources[target.key]&&response.body===selected.systemReplies[target.key]&&response.sector===systemSector(selected,target.key);
       setRuleStatus(prev=>({...prev,[id]:expected?'Teste concluído: a regra foi reconhecida. Confira a resposta no simulador.':'Teste concluído: outra regra, bloqueio ou encaminhamento humano prevaleceu. Confira o simulador.'}));
     }catch(e){setRuleStatus(prev=>({...prev,[id]:errorMessage(e)}));}finally{setBusy(false);}
   }
@@ -125,6 +129,9 @@ export default function TrainingPage(){
       if(draft.knowledge.systemKeywords?.[key]!==undefined)aliases[key]=draft.knowledge.systemKeywords[key];
       else delete aliases[key];
       if(Object.keys(aliases).length)next.systemKeywords=aliases;else delete next.systemKeywords;
+      const assignments={...prev.systemSectors};
+      if(draft.knowledge.systemSectors?.[key]!==undefined)assignments[key]=draft.knowledge.systemSectors[key];else delete assignments[key];
+      if(Object.keys(assignments).length)next.systemSectors=assignments;else delete next.systemSectors;
       return next;
     });
     setEditingStandard(prev=>({...prev,[key]:false}));
@@ -168,14 +175,17 @@ export default function TrainingPage(){
           </div>}
           {tab==='respostas'&&<div className="space-y-4">
             <h2 className="text-lg font-semibold">Respostas padrão</h2>
-            <p className="text-sm text-muted-foreground">Clique em Editar para alterar o texto ou cadastrar sinônimos adicionais. Os gatilhos originais continuam preservados. Salvar regra grava apenas no rascunho.</p>
-            {(Object.keys(replyLabels) as (keyof SystemReplies)[]).map(key=>{
+            <p className="text-sm text-muted-foreground">Clique em Editar para alterar o setor responsável, o texto ou cadastrar sinônimos adicionais. Os gatilhos originais continuam preservados. Salvar regra grava apenas no rascunho.</p>
+            <label className="block space-y-1 text-sm">Filtrar por setor<select className={field} value={standardFilter} onChange={e=>setStandardFilter(e.target.value as Sector|'all')}><option value="all">Todos os setores</option>{sectors.map(id=><option key={id} value={id}>{labels[id]}</option>)}</select></label>
+            {!(Object.keys(replyLabels) as (keyof SystemReplies)[]).some(key=>standardFilter==='all'||systemSector(knowledge,key)===standardFilter||editingStandard[key])&&<p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Nenhuma resposta padrão vinculada a este setor.</p>}
+            {(Object.keys(replyLabels) as (keyof SystemReplies)[]).filter(key=>standardFilter==='all'||systemSector(knowledge,key)===standardFilter||editingStandard[key]).map(key=>{
               const editing=!!editingStandard[key];
               return <article key={key} className="rounded-md border p-3 space-y-3" aria-label={replyLabels[key]}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold">{replyLabels[key]}</h3>
+                  <div><h3 className="font-semibold">{replyLabels[key]}</h3><span className="text-xs text-muted-foreground">{labels[systemSector(knowledge,key)]}</span></div>
                   {editing?<div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Em edição</span><button type="button" className={button} onClick={()=>cancelStandardEdit(key)}>Cancelar</button></div>:<button type="button" className={button} aria-label={'Editar '+replyLabels[key]} onClick={()=>{setEditingStandard(prev=>({...prev,[key]:true}));setRuleStatus(prev=>({...prev,[key]:''}));}}>Editar</button>}
                 </div>
+                <label className="block space-y-1 text-sm"><span className="font-medium">Setor responsável</span><select aria-label={'Setor responsável: '+replyLabels[key]} className={field+(!editing?' bg-muted/40':'')} disabled={!editing} value={systemSector(knowledge,key)} onChange={e=>{setRuleStatus(prev=>({...prev,[key]:''}));setKnowledge({...knowledge,systemSectors:{...knowledge.systemSectors,[key]:e.target.value as Sector}});}}>{sectors.map(id=><option key={id} value={id}>{labels[id]}</option>)}</select></label>
                 <label className="block space-y-1 text-sm"><span className="font-medium">Resposta padrão</span>
                   <textarea aria-label={'Resposta padrão: '+replyLabels[key]} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} rows={key==='asoForm'?14:key==='serviceInfo'?9:4} maxLength={1900} value={knowledge.systemReplies[key]} onChange={e=>{setRuleStatus(prev=>({...prev,[key]:''}));setKnowledge({...knowledge,systemReplies:{...knowledge.systemReplies,[key]:e.target.value}});}}/>
                 </label>
