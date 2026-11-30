@@ -7,6 +7,7 @@ import type { TestHandoff } from '@/lib/whatsapp/storage.server';
 import { examTypes, appointmentStatuses, isOverdue, type Appointment, type ExamType, type AppointmentStatus } from '@/lib/whatsapp/appointment-intake';
 
 const examLabels:Record<ExamType,string>={admissional:'Admissional',demissional:'Demissional',periodico:'Periódico',retorno_ao_trabalho:'Retorno ao trabalho',mudanca_de_risco:'Mudança de risco ocupacional',outro:'Outro'};
+const sectorLabels:Record<TestHandoff['sector'],string>={agendamento:'Agendamento',documentos:'Documentação',comercial:'Comercial',financeiro:'Financeiro',area_tecnica:'Área técnica',central_relacionamento:'Central de relacionamento'};
 const statusLabels:Record<AppointmentStatus,string>={pendente:'Pendente',em_atendimento:'Em atendimento',resolvido:'Resolvido',cancelado:'Cancelado'};
 const endpoint='/api/whatsapp/appointments';
 const handoffEndpoint='/api/whatsapp/handoffs';
@@ -133,8 +134,9 @@ export default function AppointmentTestPage() {
         <p className="text-sm text-muted-foreground">Solicitações para o setor de agendamento. O bot fica pausado enquanto um atendimento estiver pendente ou em andamento. Confira a conversa no WhatsApp de teste autorizado.</p>
         <p className="text-sm font-medium" aria-live="polite">{handoffs.filter(item=>item.status==='pendente').length} pendente(s)</p>
         {handoffMessage&&<p role="status" className="text-sm">{handoffMessage}</p>}
-        {handoffs.length===0?<p className="text-sm text-muted-foreground">Nenhum atendimento humano registrado.</p>:<div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-muted text-muted-foreground"><tr>{['Origem','Motivo','Situação','Ação'].map(h=><th key={h} className="p-3 font-medium">{h}</th>)}</tr></thead><tbody>{handoffs.map(item=><tr key={item.id} className="border-t">
+        {handoffs.length===0?<p className="text-sm text-muted-foreground">Nenhum atendimento humano registrado.</p>:<div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-muted text-muted-foreground"><tr>{['Origem','Setor','Motivo','Situação','Ação'].map(h=><th key={h} className="p-3 font-medium">{h}</th>)}</tr></thead><tbody>{handoffs.map(item=><tr key={item.id} className="border-t">
           <td className="p-3">WhatsApp de teste</td>
+          <td className="p-3">{sectorLabels[item.sector]}</td>
           <td className="p-3">{item.reason==='address_insistence'?'Insistência pelo endereço':item.reason==='unmatched_rule'?'Sem regra segura ou conflito':'Solicitou atendente humano'}</td>
           <td className="p-3">{statusLabels[item.status]}</td>
           <td className="p-3">{item.status==='pendente'?<button className={button} disabled={busy} onClick={()=>void changeHandoff(item.id,'em_atendimento')}>Assumir</button>:item.status==='em_atendimento'?<button className={button} disabled={busy} onClick={()=>void changeHandoff(item.id,'resolvido')}>Encerrar</button>:<span className="text-muted-foreground">Concluído</span>}</td>
