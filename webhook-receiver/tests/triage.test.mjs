@@ -153,7 +153,7 @@ for(const [index,body,expected] of [
  [1,'Quero agendar um ASO',ASO_FORM],
  [2,'Onde fica a clínica e qual o horário?',SERVICE_INFO],
  [3,'Quero gerar um ASO e quais os locais de atendimento?',ASO_FORM+'\n\n'+SERVICE_INFO],
- [4,'Preciso da segunda via do ASO',null],
+ [4,'Preciso da segunda via do ASO',HANDOFF_REPLY],
  [5,'CPF: FILLED-FIXTURE RG: FILLED-FIXTURE Quero agendar ASO',null],
 ]) {
  const before=sends.length;
@@ -161,10 +161,11 @@ for(const [index,body,expected] of [
  assert.equal(sends.length,before+(expected?1:0),body);
  if(expected)assert.equal(sends.at(-1).text.body,expected);
 }
-assert.equal(sends.length,previousSends+3);
+assert.equal(sends.length,previousSends+4);
+for(const record of handoffs.values())record.fields.status.stringValue='resolvido';
 assert(!JSON.stringify(saved).includes('FILLED-FIXTURE'));
 assert(!JSON.stringify([...attempts.values()]).includes('FILLED-FIXTURE'));
-console.log('PASS: ASO generation form, locations and hours, combined questions, existing documents, no filled-form persistence');
+console.log('PASS: ASO generation form, locations and hours, combined questions, existing documents human review, no filled-form persistence');
 
 
 for(const body of ['Qual o endereço completo?','Me informa os endereços das clínicas','Qual a rua da clínica?','Me passa o CEP','Como chegar na clínica?']) assert.equal(serviceReply(serviceMessage(body)),ADDRESS_REPLY,body);
