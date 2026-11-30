@@ -66,14 +66,15 @@ function serviceIntent(message) {
   const other=/\b(boleto|pix|pagamento|fatura|nota fiscal|cobranca|orcamento|cotacao|preco|valor|proposta|contrato)\b/.test(t);
   const negated=/\bnao\s+(?:quero|preciso|gostaria|desejo|vou|pretendo|agend\w*|gerar|marcar|emitir|fazer)\b/.test(t);
   const asoSubject=/\b(?:asos?|atestado de saude ocupacional|exames? (?:ocupacionais?|admissiona(?:l|is)|demissiona(?:l|is)|periodic[oa]s?)|admissiona(?:l|is)|demissiona(?:l|is)|periodic[oa]s?|mudanca (?:de|do) riscos?(?: ocupacionais)?|retorno ao trabalho)\b/.test(t);
-  const action=/\b(agend\w*|marcar|gerar|emitir|solicit\w*|encaminh\w*|preciso|gostaria|quero|desejo|fazer|realizar|providenciar|tirar)\b/.test(t);
-  const aso=!existing && !other && !negated && asoSubject && action;
+  const action=/\b(agend\w*|marcar|marca|gerar|emitir|solicit\w*|encaminh\w*|preciso|gostaria|quero|desejo|fazer|realizar|providenciar|tirar)\b/.test(t);
+  const onboarding=/\b(?:contratei|acab[eo]i? de contratar|nova contratacao|novo funcionario|nova funcionaria|novo colaborador|nova colaboradora|funcionario novo|colaborador novo)\b/.test(t)&&/\b(?:exames?|encaminh\w*|medicina do trabalho|admissao)\b/.test(t);
+  const aso=!existing && !other && !negated && ((asoSubject && action)||onboarding);
   const human=/\b(?:atendente|atendimento humano|pessoa humana|falar com (?:uma pessoa|alguem|o responsavel)|transferir (?:para|o atendimento))\b/.test(t) && !/\bnao (?:quero|preciso) (?:de |falar com )?(?:um )?atendente\b/.test(t);
   const address=!other && !existing && /\b(?:enderecos?|rua|logradouro|numero da clinica|cep|localizacao exata|local exato|ponto de referencia|como chegar|link do maps)\b/.test(t);
   const resistance=/\b(?:insisto|ja pedi|ja perguntei|nao quero esperar|nao vou esperar|nao quero o encaminhamento|nao quero preencher|nao vou preencher|preciso agora|quero agora|me passa agora|me mande agora|mesmo assim|quero o endereco agora|preciso do endereco agora)\b/.test(t);
   const info=!existing && !other && !negated && (
     /\b(?:onde|qual|quais|como chegar|me informa|me informe|me passa|gostaria de saber)\b[\s\S]{0,70}\b(?:clinicas?|local|locais|enderecos?|unidades?|atendem|horarios?|horas?|funcionamento|fica|ficam)\b/.test(t) ||
-    /\b(?:onde (?:e|sao|ocorre|ocorrem) (?:o |os )?atendimentos?|locais? de atendimento|horarios? de atendimento|horarios? da (?:clinica|medicina do trabalho)|horario de funcionamento|endereco da clinica|enderecos das clinicas|que horas (?:atende|atendem|abre|fecha))\b/.test(t) ||
+    /\b(?:onde (?:e|sao|ocorre|ocorrem) (?:o |os )?atendimentos?|locais? de atendimento|horarios? de atendimento|horarios? da (?:clinica|medicina do trabalho)|horario de funcionamento|que horas (?:abre|fecha|funciona)|(?:abre|atende) (?:a |as )?que horas|(?:quais|que) (?:cidades|municipios|bairros)|em (?:quais|que) (?:cidades|municipios|bairros)|endereco da clinica|enderecos das clinicas|que horas (?:atende|atendem|abre|fecha))\b/.test(t) ||
     /^(?:local|locais|endereco|enderecos|horario|horarios)(?: de atendimento)?[?!.\s]*$/.test(t)
   );
   return {aso,info,address,human,resistance};
@@ -201,12 +202,22 @@ const plain=(v,max,required=false)=>typeof v==='string' && v.length<=max && (!re
 function validateKnowledge(value) {
   if(!value||typeof value!=='object'||Array.isArray(value)||value.schemaVersion!==1||
     !plain(value.context,8000)||!value.systemReplies||!value.sectors) throw Error('INVALID_KNOWLEDGE');
-  if(Object.keys(value).some(k=>!['schemaVersion','context','systemReplies','sectors'].includes(k))) throw Error('INVALID_KNOWLEDGE');
+  if(Object.keys(value).some(k=>!['schemaVersion','context','systemReplies','sectors','systemKeywords'].includes(k))) throw Error('INVALID_KNOWLEDGE');
   if(Object.keys(value.systemReplies).length!==4||Object.keys(value.sectors).length!==SECTORS.length)throw Error('INVALID_KNOWLEDGE');
   const systemReplies={};
   for(const key of Object.keys(DEFAULT_SYSTEM_REPLIES)){
     if(!plain(value.systemReplies[key],1900,true))throw Error('INVALID_KNOWLEDGE');
     systemReplies[key]=value.systemReplies[key].trim();
+  }
+  const validTerms=(terms,max=20)=>Array.isArray(terms)&&terms.length<=max&&terms.every(k=>plain(k,100,true)&&normalize(k).replace(/[^a-z0-9]/g,'').length>=3);
+  const systemKeywords={};
+  if(value.systemKeywords!==undefined){
+    if(!value.systemKeywords||typeof value.systemKeywords!=='object'||Array.isArray(value.systemKeywords)||Object.keys(value.systemKeywords).some(k=>!Object.hasOwn(DEFAULT_SYSTEM_REPLIES,k)))throw Error('INVALID_KNOWLEDGE');
+    for(const key of Object.keys(DEFAULT_SYSTEM_REPLIES)){
+      const terms=value.systemKeywords[key]??[];
+      if(!validTerms(terms))throw Error('INVALID_KNOWLEDGE');
+      systemKeywords[key]=[...new Set(terms.map(k=>k.trim()))];
+    }
   }
   const sectors={};const ids=new Set();
   for(const sector of SECTORS){
@@ -216,12 +227,12 @@ function validateKnowledge(value) {
       if(!entry||!plain(entry.id,80,true)||!/^[a-zA-Z0-9_-]+$/.test(entry.id)||ids.has(entry.id)||
         !plain(entry.title,120,true)||!Array.isArray(entry.keywords)||entry.keywords.length<1||entry.keywords.length>20||
         !entry.keywords.every(k=>plain(k,100,true)&&normalize(k).replace(/[^a-z0-9]/g,'').length>=3)||
-        !plain(entry.response,1900,true)||typeof entry.enabled!=='boolean')throw Error('INVALID_KNOWLEDGE');
-      ids.add(entry.id);return {id:entry.id,title:entry.title.trim(),keywords:entry.keywords.map(k=>k.trim()),response:entry.response.trim(),enabled:entry.enabled};
+        (entry.synonyms!==undefined&&!validTerms(entry.synonyms))||!plain(entry.response,1900,true)||typeof entry.enabled!=='boolean')throw Error('INVALID_KNOWLEDGE');
+      ids.add(entry.id);return {id:entry.id,title:entry.title.trim(),keywords:entry.keywords.map(k=>k.trim()),...(entry.synonyms!==undefined?{synonyms:[...new Set(entry.synonyms.map(k=>k.trim()))]}:{}),response:entry.response.trim(),enabled:entry.enabled};
     });
     sectors[sector]={context:input.context.trim(),entries};
   }
-  const clean={schemaVersion:1,context:value.context.trim(),systemReplies,sectors};
+  const clean={schemaVersion:1,context:value.context.trim(),systemReplies,sectors,...(value.systemKeywords!==undefined?{systemKeywords}:{})};
   if(JSON.stringify(clean).length>180000)throw Error('INVALID_KNOWLEDGE');
   return clean;
 }
@@ -241,17 +252,33 @@ function selectKnowledgeReply(message,knowledge,defaultBody=null) {
   if(system)return {sector:'agendamento',body:system,source:intent.human?'handoff':intent.address?'address':intent.aso?'aso_form':'service_info',intent};
   if(intent.resistance)return {sector:'agendamento',body:null,source:'handoff_check',intent};
   const haystack=words(message.text.body);
+  // Do not activate rules from a negated, quoted or existing-document request by guessing.
+  const normalized=normalize(message.text.body);
+  if(/\b(?:nao|nunca|nem|sem|cancel\w*|remarc\w*|desmarc\w*)\b/.test(normalized))return {sector:category,body:null,source:'human_review',intent};
   const matches=[];
+  const termMatch=(term)=>haystack.includes(words(term));
+  const scores=(terms)=>terms.filter(termMatch).map(k=>words(k).trim().split(' ').length);
+  // Additional administrator-approved phrases for standard actions; guarded above.
+  for(const [key,terms] of Object.entries(knowledge.systemKeywords??{})){
+    const hits=scores(terms);
+    // Protected actions retain their semantics. Address and human aliases must update state.
+    if(hits.length)matches.push({sector:key==='handoffReply'?'central_relacionamento':'agendamento',entry:{id:key,title:key,response:knowledge.systemReplies[key]},score:Math.max(...hits),system:key});
+  }
   for(const sector of SECTORS)for(const entry of knowledge.sectors[sector].entries) {
     if(!entry.enabled)continue;
-    const terms=entry.keywords.filter(k=>haystack.includes(words(k)));
-    if(terms.length)matches.push({sector,entry,score:Math.max(...terms.map(k=>words(k).trim().length))});
+    const hits=scores([...entry.keywords,...(entry.synonyms??[])]);
+    if(hits.length)matches.push({sector,entry,score:Math.max(...hits)});
   }
   matches.sort((a,b)=>b.score-a.score);
   if(matches.length) {
-    // Conflicting matches go to human review rather than guessing.
     const best=matches[0];
-    if(matches.some((m,i)=>i>0&&m.score===best.score&&m.entry.response!==best.entry.response))return {sector:'central_relacionamento',body:null,source:'ambiguous',intent};
+    // Any contradictory matched response is ambiguous, even if one phrase is longer.
+    if(matches.some(m=>m.entry.response!==best.entry.response||m.system!==best.system))return {sector:'central_relacionamento',body:null,source:'ambiguous',intent};
+    const system=best.system;
+    if(system){
+      const aliasIntent={...intent,human:system==='handoffReply',address:system==='addressReply',aso:system==='asoForm',info:system==='serviceInfo'};
+      return {sector:best.sector,body:best.entry.response,source:system==='handoffReply'?'handoff':system==='addressReply'?'address':system==='asoForm'?'aso_form':'service_info',intent:aliasIntent};
+    }
     return {sector:best.sector,body:best.entry.response,source:'knowledge',entryId:best.entry.id,title:best.entry.title,intent};
   }
   return {sector:category,body:defaultBody,source:defaultBody?'appointment_fallback':'human_review',intent};
@@ -265,8 +292,10 @@ function simulateKnowledge(text,knowledge,state='new') {
   const fallback=strict?'Recebemos sua solicitação de agendamento de teste. A equipe irá analisar a disponibilidade.':(intake?.appointment||intake?.missing.length)?intake.draftReply:null;
   const selected=strict?{sector:category,body:fallback,source:'appointment_fallback',intent}:selectKnowledgeReply(message,knowledge,fallback);
   if(state==='human_active')return {...selected,body:null,source:'human_active',nextState:'human_active'};
-  if(intent.human||(intent.address&&(state==='address_answered'||intent.resistance))||(intent.resistance&&state==='address_answered'))
+  const effective=selected.intent;
+  if(effective.human||(effective.address&&(state==='address_answered'||effective.resistance))||(effective.resistance&&state==='address_answered'))
     return {...selected,body:knowledge.systemReplies.handoffReply,source:'handoff',nextState:'human_active'};
-  return {...selected,nextState:intent.address?'address_answered':state};
+  if(!selected.body&&safeForKnowledge(message))return {...selected,sector:'central_relacionamento',body:knowledge.systemReplies.handoffReply,source:selected.source==='ambiguous'?'ambiguous':'human_review',nextState:'human_active'};
+  return {...selected,nextState:effective.address?'address_answered':state};
 }
 export {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,SECTORS,DEFAULT_SYSTEM_REPLIES,normalize,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,simulateKnowledge};
