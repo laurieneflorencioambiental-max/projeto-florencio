@@ -172,7 +172,7 @@ export async function updateTestAppointmentStatus(id:string,status:AppointmentSt
 
 export type TestHandoffStatus = 'pendente'|'em_atendimento'|'resolvido';
 export type TestHandoff = {
-  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested';sector:'agendamento';createdAt:string;updatedAt:string;
+  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule';sector:'agendamento'|'central_relacionamento';createdAt:string;updatedAt:string;
 };
 const handoffIdPattern=/^[a-f0-9]{64}$/;
 function handoffUrl(project:string) {
@@ -182,12 +182,12 @@ function mapHandoff(doc:unknown):TestHandoff|null {
   if (!doc || typeof doc!=='object') throw new Error('HANDOFF_INVALID');
   const d=doc as {name?:string;fields?:Record<string,{stringValue?:string;timestampValue?:string}>};
   const f=d.fields,id=d.name?.split('/').pop()??'';
-  if(!f || !handoffIdPattern.test(id) || f.environment?.stringValue!=='test' || f.sector?.stringValue!=='agendamento') throw new Error('HANDOFF_INVALID');
+  if(!f || !handoffIdPattern.test(id) || f.environment?.stringValue!=='test' || !['agendamento','central_relacionamento'].includes(f.sector?.stringValue??'')) throw new Error('HANDOFF_INVALID');
   const status=f.status?.stringValue;
   if(status==='endereco_informado') return null;
   const reason=f.reason?.stringValue;
-  if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
-  return {id,status:status as TestHandoffStatus,reason:reason as TestHandoff['reason'],sector:'agendamento',
+  if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested','unmatched_rule'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
+  return {id,status:status as TestHandoffStatus,reason:reason as TestHandoff['reason'],sector:f.sector?.stringValue as TestHandoff['sector'],
     createdAt:f.createdAt?.timestampValue??'',updatedAt:f.updatedAt?.timestampValue??''};
 }
 export async function listTestHandoffs(request:typeof fetch=fetch):Promise<TestHandoff[]> {
