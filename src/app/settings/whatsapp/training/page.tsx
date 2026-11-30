@@ -40,6 +40,7 @@ export default function TrainingPage(){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[authMessage,setAuthMessage]=useState('');
   const [question,setQuestion]=useState(''),[simulation,setSimulation]=useState<Simulation|null>(null),[simState,setSimState]=useState<ConversationState>('new');
   const [ruleStatus,setRuleStatus]=useState<Record<string,string>>({});
+  const [editingStandard,setEditingStandard]=useState<Partial<Record<keyof SystemReplies,boolean>>>({});
   const [ruleQuestions,setRuleQuestions]=useState<Record<string,string>>({});
   const [simSource,setSimSource]=useState<'draft'|'published'>('draft');
   const dirty=!!knowledge&&!!draft&&JSON.stringify(knowledge)!==JSON.stringify(draft.knowledge);
@@ -50,7 +51,7 @@ export default function TrainingPage(){
   }
   async function load(signal?:AbortSignal){
     const data=await call(undefined,signal);if(signal?.aborted)return;
-    setDraft(data.draft);setPublished(data.published);setKnowledge(data.draft.knowledge);setMessage('');setRuleStatus({});setRuleQuestions({});
+    setDraft(data.draft);setPublished(data.published);setKnowledge(data.draft.knowledge);setMessage('');setRuleStatus({});setRuleQuestions({});setEditingStandard({});
   }
   useEffect(()=>{setKnowledge(null);setDraft(null);setPublished(null);setAuthMessage('');setSimulation(null);
     if(!user)return;const ctrl=new AbortController();
@@ -67,7 +68,7 @@ export default function TrainingPage(){
   function removeEntry(id:string){if(knowledge)updateSector({entries:knowledge.sectors[sector].entries.filter(e=>e.id!==id)});}
   const errorMessage=(error:unknown)=>error instanceof Error&&error.message==='409'?'Outra alteração foi salva. Atualize a página antes de tentar novamente.':'Confira se os campos de respostas e palavras-chave estão preenchidos. Se persistir, tente novamente.';
   async function save(){if(!knowledge||!draft||busy)return;setBusy(true);setMessage('');try{
-    const result=await call({action:'save',knowledge,expectedRevision:draft.revision});setDraft(result.draft);setKnowledge(result.draft.knowledge);setMessage('Rascunho salvo. O WhatsApp ainda utiliza a versão ativa.');
+    const result=await call({action:'save',knowledge,expectedRevision:draft.revision});setDraft(result.draft);setKnowledge(result.draft.knowledge);setEditingStandard({});setMessage('Rascunho salvo. O WhatsApp ainda utiliza a versão ativa.');
   }catch(e){setMessage(errorMessage(e));}finally{setBusy(false);}}
   async function saveRule(target:Target){
     if(!knowledge||!draft||busy)return;
@@ -92,6 +93,7 @@ export default function TrainingPage(){
         }
         return merged;
       });
+      if(target.kind==='standard')setEditingStandard(prev=>({...prev,[target.key]:false}));
       setRuleStatus(prev=>({...prev,[id]:'Regra salva no rascunho. A versão ativa no WhatsApp não foi alterada.'}));
     }catch(e){setRuleStatus(prev=>({...prev,[id]:errorMessage(e)}));}finally{setBusy(false);}
   }
@@ -114,11 +116,25 @@ export default function TrainingPage(){
       setRuleStatus(prev=>({...prev,[id]:expected?'Teste concluído: a regra foi reconhecida. Confira a resposta no simulador.':'Teste concluído: outra regra, bloqueio ou encaminhamento humano prevaleceu. Confira o simulador.'}));
     }catch(e){setRuleStatus(prev=>({...prev,[id]:errorMessage(e)}));}finally{setBusy(false);}
   }
-  function ruleActions(target:Target,example:string){
+  function cancelStandardEdit(key:keyof SystemReplies){
+    if(!draft||busy)return;
+    setKnowledge(prev=>{
+      if(!prev)return prev;
+      const next={...prev,systemReplies:{...prev.systemReplies,[key]:draft.knowledge.systemReplies[key]}};
+      const aliases={...prev.systemKeywords};
+      if(draft.knowledge.systemKeywords?.[key]!==undefined)aliases[key]=draft.knowledge.systemKeywords[key];
+      else delete aliases[key];
+      if(Object.keys(aliases).length)next.systemKeywords=aliases;else delete next.systemKeywords;
+      return next;
+    });
+    setEditingStandard(prev=>({...prev,[key]:false}));
+    setRuleStatus(prev=>({...prev,[key]:'Edição cancelada. As outras regras não foram alteradas.'}));
+  }
+  function ruleActions(target:Target,example:string,canSave=true){
     const id=targetId(target),status=ruleStatus[id];
     return <div className="space-y-2 border-t pt-3">
       <label className="block space-y-1 text-sm">Mensagem de teste (opcional)<input className={field} value={ruleQuestions[id]??''} onChange={e=>setRuleQuestions(prev=>({...prev,[id]:e.target.value}))} placeholder={example||'Digite uma mensagem fictícia'} maxLength={4000}/></label>
-      <div className="flex flex-wrap gap-2"><button type="button" className={primary} disabled={busy} onClick={()=>void saveRule(target)}>Salvar regra</button><button type="button" className={button} disabled={busy} onClick={()=>void testRule(target)}>Testar regra</button></div>
+      <div className="flex flex-wrap gap-2">{canSave&&<button type="button" className={primary} disabled={busy} onClick={()=>void saveRule(target)}>Salvar regra</button>}<button type="button" className={button} disabled={busy} onClick={()=>void testRule(target)}>Testar regra</button></div>
       {status&&<p role="status" className="text-sm text-muted-foreground">{status}</p>}
     </div>;
   }
@@ -150,7 +166,26 @@ export default function TrainingPage(){
             <div className="flex justify-between items-center"><h3 className="font-semibold">Perguntas e respostas ({knowledge.sectors[sector].entries.length})</h3><button onClick={addEntry} className={button} disabled={knowledge.sectors[sector].entries.length>=30}>+ Nova regra</button></div>
             {knowledge.sectors[sector].entries.length===0?<p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Nenhuma regra personalizada. Adicione a primeira.</p>:knowledge.sectors[sector].entries.map(entry=><div key={entry.id} className="rounded-md border p-3 space-y-3"><div className="flex justify-between gap-3"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.enabled} onChange={e=>updateEntry(entry.id,{enabled:e.target.checked})}/>Ativa</label><button className="text-sm text-destructive" onClick={()=>removeEntry(entry.id)}>Remover regra</button></div><label className="block space-y-1 text-sm">Título<input className={field} value={entry.title} maxLength={120} onChange={e=>updateEntry(entry.id,{title:e.target.value})} placeholder="Ex.: Segunda via de boleto"/></label><label className="block space-y-1 text-sm">Palavras-chave / frases principais<textarea rows={3} className={field} value={entry.keywords.join('\n')} onChange={e=>updateEntry(entry.id,{keywords:e.target.value.split('\n')})} placeholder="segunda via de boleto"/></label><label className="block space-y-1 text-sm">Sinônimos e expressões equivalentes<textarea rows={3} className={field} value={(entry.synonyms??[]).join('\n')} onChange={e=>updateEntry(entry.id,{synonyms:e.target.value?e.target.value.split('\n'):[]})} placeholder={'2ª via de boleto\nreenviar cobrança'}/></label><label className="block space-y-1 text-sm">Resposta aprovada<textarea rows={5} className={field} maxLength={1900} value={entry.response} onChange={e=>updateEntry(entry.id,{response:e.target.value})}/></label>{ruleActions({kind:'custom',sector,id:entry.id},terms(entry.keywords)[0]??terms(entry.synonyms??[])[0]??'')}</div>)}
           </div>}
-          {tab==='respostas'&&<div className="space-y-4"><h2 className="text-lg font-semibold">Respostas padrão</h2><p className="text-sm text-muted-foreground">Edite os textos já validados. Os gatilhos originais continuam preservados. Cadastre expressões adicionais para cada resposta, uma por linha.</p>{(Object.keys(replyLabels) as (keyof SystemReplies)[]).map(key=><div key={key} className="rounded-md border p-3 space-y-3"><label className="block space-y-1 text-sm"><span className="font-medium">{replyLabels[key]}</span><textarea className={field} rows={key==='asoForm'?14:key==='serviceInfo'?9:4} maxLength={1900} value={knowledge.systemReplies[key]} onChange={e=>{setRuleStatus(prev=>({...prev,[key]:''}));setKnowledge({...knowledge,systemReplies:{...knowledge.systemReplies,[key]:e.target.value}});}}/></label><label className="block space-y-1 text-sm"><span className="block font-medium">Sinônimos / gatilhos adicionais</span><textarea aria-label={'Gatilhos adicionais '+replyLabels[key]} rows={3} className={field} value={(knowledge.systemKeywords?.[key]??[]).join('\n')} onChange={e=>{setRuleStatus(prev=>({...prev,[key]:''}));setKnowledge({...knowledge,systemKeywords:{...knowledge.systemKeywords,[key]:e.target.value?e.target.value.split('\n'):[]}});}} placeholder="Uma expressão por linha"/></label>{ruleActions({kind:'standard',key},standardExamples[key])}</div>)}</div>}
+          {tab==='respostas'&&<div className="space-y-4">
+            <h2 className="text-lg font-semibold">Respostas padrão</h2>
+            <p className="text-sm text-muted-foreground">Clique em Editar para alterar o texto ou cadastrar sinônimos adicionais. Os gatilhos originais continuam preservados. Salvar regra grava apenas no rascunho.</p>
+            {(Object.keys(replyLabels) as (keyof SystemReplies)[]).map(key=>{
+              const editing=!!editingStandard[key];
+              return <article key={key} className="rounded-md border p-3 space-y-3" aria-label={replyLabels[key]}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">{replyLabels[key]}</h3>
+                  {editing?<div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Em edição</span><button type="button" className={button} onClick={()=>cancelStandardEdit(key)}>Cancelar</button></div>:<button type="button" className={button} aria-label={'Editar '+replyLabels[key]} onClick={()=>{setEditingStandard(prev=>({...prev,[key]:true}));setRuleStatus(prev=>({...prev,[key]:''}));}}>Editar</button>}
+                </div>
+                <label className="block space-y-1 text-sm"><span className="font-medium">Resposta padrão</span>
+                  <textarea aria-label={'Resposta padrão: '+replyLabels[key]} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} rows={key==='asoForm'?14:key==='serviceInfo'?9:4} maxLength={1900} value={knowledge.systemReplies[key]} onChange={e=>{setRuleStatus(prev=>({...prev,[key]:''}));setKnowledge({...knowledge,systemReplies:{...knowledge.systemReplies,[key]:e.target.value}});}}/>
+                </label>
+                <label className="block space-y-1 text-sm"><span className="block font-medium">Sinônimos / gatilhos adicionais</span>
+                  <textarea aria-label={'Gatilhos adicionais '+replyLabels[key]} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} rows={3} value={(knowledge.systemKeywords?.[key]??[]).join('\n')} onChange={e=>{setRuleStatus(prev=>({...prev,[key]:''}));setKnowledge({...knowledge,systemKeywords:{...knowledge.systemKeywords,[key]:e.target.value?e.target.value.split('\n'):[]}});}} placeholder={editing?'Uma expressão por linha':'Nenhum gatilho adicional cadastrado'}/>
+                </label>
+                {ruleActions({kind:'standard',key},standardExamples[key],editing)}
+              </article>;
+            })}
+          </div>}
         </fieldset></section>
         <aside className="rounded-lg border p-4 sm:p-5 space-y-4" aria-label="Simulador do agente">
           <div><h2 className="text-lg font-semibold">Simulador de conversa</h2><p className="text-sm text-muted-foreground">Não envia mensagens nem grava o histórico. Use somente perguntas fictícias, sem nomes, CPF, dados de saúde ou contatos.</p></div>
