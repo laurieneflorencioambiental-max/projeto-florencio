@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {simulateHybrid} from '../../../../../webhook-receiver/lib/hybrid.mjs';
 import {simulateKnowledge,validateKnowledge} from '../../../../../webhook-receiver/lib/training.mjs';
 import { requireWhatsAppAdministrator } from '@/lib/whatsapp/admin.server';
 import { getTestKnowledge, saveTestKnowledge, publishTestKnowledge } from '@/lib/whatsapp/training-storage.server';
@@ -38,13 +37,9 @@ export async function POST(req:NextRequest){
     const revision=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;
     if(body.action==='save'&&revision(body.expectedRevision))return reply(200,{draft:await saveTestKnowledge(body.knowledge,body.expectedRevision)});
     if(body.action==='publish'&&revision(body.draftRevision)&&revision(body.expectedPublishedRevision))return reply(200,{published:await publishTestKnowledge(body.draftRevision,body.expectedPublishedRevision)});
-    if(body.action==='simulate_hybrid'&&typeof body.text==='string'&&(body.state==='new'||body.state==='address_answered'||body.state==='human_active')){
-      const {published}=await getTestKnowledge();
-      if(published.revision<1)return reply(409,{status:'no_approved_version'});
-      return reply(200,{result:await simulateHybrid(body.text,published.knowledge,body.state)});
-    }
     if(body.action==='simulate'&&typeof body.text==='string'&&(body.state==='new'||body.state==='address_answered'||body.state==='human_active')){
-      return reply(200,{result:simulateKnowledge(body.text,validateKnowledge(body.knowledge),body.state)});
+      const selected=body.version==='published'?(await getTestKnowledge()).published.knowledge:validateKnowledge(body.knowledge);
+      return reply(200,{result:simulateKnowledge(body.text,selected,body.state)});
     }
     return reply(400,{status:'invalid_input'});
   }catch(error){
