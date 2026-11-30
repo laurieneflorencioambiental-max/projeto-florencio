@@ -135,7 +135,7 @@ export default function AppointmentTestPage() {
         {handoffMessage&&<p role="status" className="text-sm">{handoffMessage}</p>}
         {handoffs.length===0?<p className="text-sm text-muted-foreground">Nenhum atendimento humano registrado.</p>:<div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-muted text-muted-foreground"><tr>{['Origem','Motivo','Situação','Ação'].map(h=><th key={h} className="p-3 font-medium">{h}</th>)}</tr></thead><tbody>{handoffs.map(item=><tr key={item.id} className="border-t">
           <td className="p-3">WhatsApp de teste</td>
-          <td className="p-3">{item.reason==='address_insistence'?'Insistência pelo endereço':'Solicitou atendente humano'}</td>
+          <td className="p-3">{item.reason==='address_insistence'?'Insistência pelo endereço':item.reason==='unmatched_rule'?'Sem regra segura ou conflito':'Solicitou atendente humano'}</td>
           <td className="p-3">{statusLabels[item.status]}</td>
           <td className="p-3">{item.status==='pendente'?<button className={button} disabled={busy} onClick={()=>void changeHandoff(item.id,'em_atendimento')}>Assumir</button>:item.status==='em_atendimento'?<button className={button} disabled={busy} onClick={()=>void changeHandoff(item.id,'resolvido')}>Encerrar</button>:<span className="text-muted-foreground">Concluído</span>}</td>
         </tr>)}</tbody></table></div>}
