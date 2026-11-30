@@ -184,6 +184,8 @@ function analyzeNaturalAppointment(message,category) {
 
 
 const SECTORS=['agendamento','documentos','comercial','financeiro','area_tecnica','central_relacionamento'];
+const DEFAULT_SYSTEM_SECTORS=Object.freeze({asoForm:'agendamento',serviceInfo:'agendamento',addressReply:'agendamento',handoffReply:'central_relacionamento'});
+function systemSector(knowledge,key){return knowledge.systemSectors?.[key]??DEFAULT_SYSTEM_SECTORS[key];}
 const DEFAULT_SYSTEM_REPLIES=Object.freeze({asoForm:ASO_FORM,serviceInfo:SERVICE_INFO,addressReply:ADDRESS_REPLY,handoffReply:HANDOFF_REPLY});
 const DEFAULT_CONTEXT='Atendimento cordial, objetivo e profissional. Não inventar informações, não confirmar horários sem validação e encaminhar situações ambíguas para atendimento humano.';
 const sectorDefaults={
@@ -202,7 +204,7 @@ const plain=(v,max,required=false)=>typeof v==='string' && v.length<=max && (!re
 function validateKnowledge(value) {
   if(!value||typeof value!=='object'||Array.isArray(value)||value.schemaVersion!==1||
     !plain(value.context,8000)||!value.systemReplies||!value.sectors) throw Error('INVALID_KNOWLEDGE');
-  if(Object.keys(value).some(k=>!['schemaVersion','context','systemReplies','sectors','systemKeywords'].includes(k))) throw Error('INVALID_KNOWLEDGE');
+  if(Object.keys(value).some(k=>!['schemaVersion','context','systemReplies','sectors','systemKeywords','systemSectors'].includes(k))) throw Error('INVALID_KNOWLEDGE');
   if(Object.keys(value.systemReplies).length!==4||Object.keys(value.sectors).length!==SECTORS.length)throw Error('INVALID_KNOWLEDGE');
   const systemReplies={};
   for(const key of Object.keys(DEFAULT_SYSTEM_REPLIES)){
@@ -219,6 +221,15 @@ function validateKnowledge(value) {
       systemKeywords[key]=[...new Set(terms.map(k=>k.trim()))];
     }
   }
+  const systemSectors={};
+  if(value.systemSectors!==undefined){
+    if(!value.systemSectors||typeof value.systemSectors!=='object'||Array.isArray(value.systemSectors)||Object.keys(value.systemSectors).some(k=>!Object.hasOwn(DEFAULT_SYSTEM_SECTORS,k)))throw Error('INVALID_KNOWLEDGE');
+    for(const key of Object.keys(DEFAULT_SYSTEM_SECTORS)){
+      const sector=Object.hasOwn(value.systemSectors,key)?value.systemSectors[key]:DEFAULT_SYSTEM_SECTORS[key];
+      if(!SECTORS.includes(sector))throw Error('INVALID_KNOWLEDGE');
+      systemSectors[key]=sector;
+    }
+  }
   const sectors={};const ids=new Set();
   for(const sector of SECTORS){
     const input=value.sectors[sector];
@@ -232,7 +243,7 @@ function validateKnowledge(value) {
     });
     sectors[sector]={context:input.context.trim(),entries};
   }
-  const clean={schemaVersion:1,context:value.context.trim(),systemReplies,sectors,...(value.systemKeywords!==undefined?{systemKeywords}:{})};
+  const clean={schemaVersion:1,context:value.context.trim(),systemReplies,sectors,...(value.systemKeywords!==undefined?{systemKeywords}:{}),...(value.systemSectors!==undefined?{systemSectors}:{})};
   if(JSON.stringify(clean).length>180000)throw Error('INVALID_KNOWLEDGE');
   return clean;
 }
@@ -249,8 +260,8 @@ function selectKnowledgeReply(message,knowledge,defaultBody=null) {
   const intent=serviceIntent(message);
   if(!safeForKnowledge(message))return {sector:category,body:null,source:'human_review',intent};
   const system=serviceReply(message,knowledge.systemReplies);
-  if(system)return {sector:'agendamento',body:system,source:intent.human?'handoff':intent.address?'address':intent.aso?'aso_form':'service_info',intent};
-  if(intent.resistance)return {sector:'agendamento',body:null,source:'handoff_check',intent};
+  if(system){const key=intent.human?'handoffReply':intent.address?'addressReply':intent.aso?'asoForm':'serviceInfo';return {sector:systemSector(knowledge,key),body:system,source:intent.human?'handoff':intent.address?'address':intent.aso?'aso_form':'service_info',intent};}
+  if(intent.resistance)return {sector:systemSector(knowledge,'addressReply'),body:null,source:'handoff_check',intent};
   const haystack=words(message.text.body);
   // Do not activate rules from a negated, quoted or existing-document request by guessing.
   const normalized=normalize(message.text.body);
@@ -262,7 +273,7 @@ function selectKnowledgeReply(message,knowledge,defaultBody=null) {
   for(const [key,terms] of Object.entries(knowledge.systemKeywords??{})){
     const hits=scores(terms);
     // Protected actions retain their semantics. Address and human aliases must update state.
-    if(hits.length)matches.push({sector:key==='handoffReply'?'central_relacionamento':'agendamento',entry:{id:key,title:key,response:knowledge.systemReplies[key]},score:Math.max(...hits),system:key});
+    if(hits.length)matches.push({sector:systemSector(knowledge,key),entry:{id:key,title:key,response:knowledge.systemReplies[key]},score:Math.max(...hits),system:key});
   }
   for(const sector of SECTORS)for(const entry of knowledge.sectors[sector].entries) {
     if(!entry.enabled)continue;
@@ -273,7 +284,7 @@ function selectKnowledgeReply(message,knowledge,defaultBody=null) {
   if(matches.length) {
     const best=matches[0];
     // Any contradictory matched response is ambiguous, even if one phrase is longer.
-    if(matches.some(m=>m.entry.response!==best.entry.response||m.system!==best.system))return {sector:'central_relacionamento',body:null,source:'ambiguous',intent};
+    if(matches.some(m=>m.entry.response!==best.entry.response||m.system!==best.system||m.sector!==best.sector))return {sector:'central_relacionamento',body:null,source:'ambiguous',intent};
     const system=best.system;
     if(system){
       const aliasIntent={...intent,human:system==='handoffReply',address:system==='addressReply',aso:system==='asoForm',info:system==='serviceInfo'};
@@ -295,7 +306,7 @@ function simulateKnowledge(text,knowledge,state='new') {
   const effective=selected.intent;
   if(effective.human||(effective.address&&(state==='address_answered'||effective.resistance))||(effective.resistance&&state==='address_answered'))
     return {...selected,body:knowledge.systemReplies.handoffReply,source:'handoff',nextState:'human_active'};
-  if(!selected.body&&safeForKnowledge(message))return {...selected,sector:'central_relacionamento',body:knowledge.systemReplies.handoffReply,source:selected.source==='ambiguous'?'ambiguous':'human_review',nextState:'human_active'};
+  if(!selected.body&&safeForKnowledge(message))return {...selected,sector:systemSector(knowledge,'handoffReply'),body:knowledge.systemReplies.handoffReply,source:selected.source==='ambiguous'?'ambiguous':'human_review',nextState:'human_active'};
   return {...selected,nextState:effective.address?'address_answered':state};
 }
-export {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,SECTORS,DEFAULT_SYSTEM_REPLIES,normalize,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,simulateKnowledge};
+export {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,SECTORS,DEFAULT_SYSTEM_REPLIES,DEFAULT_SYSTEM_SECTORS,systemSector,normalize,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,simulateKnowledge};
