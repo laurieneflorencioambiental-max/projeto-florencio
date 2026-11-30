@@ -30,23 +30,46 @@ function ruleFrom(base:Knowledge,target:Target,source:Knowledge):Knowledge{
   const current=source.sectors[target.sector].entries.find(entry=>entry.id===target.id);
   if(!current)throw Error('Regra não encontrada.');
   const entry={...current,title:current.title.trim(),keywords:terms(current.keywords),...(current.synonyms!==undefined?{synonyms:terms(current.synonyms)}:{}),response:current.response.trim()};
-  const entries=base.sectors[target.sector].entries;
-  return {...base,sectors:{...base.sectors,[target.sector]:{...base.sectors[target.sector],entries:entries.some(item=>item.id===target.id)?entries.map(item=>item.id===target.id?entry:item):[...entries,entry]}}};
+  const nextSectors={...base.sectors};
+  for(const id of sectors){
+    const entries=base.sectors[id].entries;
+    if(id===target.sector)nextSectors[id]={...base.sectors[id],entries:entries.some(item=>item.id===target.id)?entries.map(item=>item.id===target.id?entry:item):[...entries,entry]};
+    else if(entries.some(item=>item.id===target.id))nextSectors[id]={...base.sectors[id],entries:entries.filter(item=>item.id!==target.id)};
+  }
+  return {...base,sectors:nextSectors};
+}
+function alignSavedEntries(local:Knowledge,saved:Knowledge):Knowledge{
+  const next={...local,sectors:{...local.sectors}};
+  for(const sector of sectors){
+    const entries=local.sectors[sector].entries,savedEntries=saved.sectors[sector].entries;
+    const byId=new Map(entries.map(item=>[item.id,item])),savedIds=new Set(savedEntries.map(item=>item.id));
+    const ordered=savedEntries.flatMap(item=>{const present=byId.get(item.id);return present?[present]:[];});
+    next.sectors[sector]={...local.sectors[sector],entries:[...ordered,...entries.filter(item=>!savedIds.has(item.id))]};
+  }
+  return next;
 }
 const standardExamples:Record<keyof SystemReplies,string>={asoForm:'Quero agendar um ASO.',serviceInfo:'Qual o horário de atendimento?',addressReply:'Qual o endereço completo da clínica?',handoffReply:'Quero falar com um atendente humano.'};
 
 export default function TrainingPage(){
   const {user,isUserLoading}=useUser();const auth=useAuth();
   const [draft,setDraft]=useState<KnowledgeVersion|null>(null),[published,setPublished]=useState<KnowledgeVersion|null>(null);
-  const [knowledge,setKnowledge]=useState<Knowledge|null>(null),[tab,setTab]=useState<Tab>('contexto'),[sector,setSector]=useState<Sector>('agendamento');
+  const [knowledge,setKnowledge]=useState<Knowledge|null>(null),[tab,setTab]=useState<Tab>('respostas'),[sector,setSector]=useState<Sector>('agendamento');
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[authMessage,setAuthMessage]=useState('');
   const [question,setQuestion]=useState(''),[simulation,setSimulation]=useState<Simulation|null>(null),[simState,setSimState]=useState<ConversationState>('new');
   const [ruleStatus,setRuleStatus]=useState<Record<string,string>>({});
   const [standardFilter,setStandardFilter]=useState<Sector|'all'>('all');
+  const [newFocus,setNewFocus]=useState<string|null>(null);
+  const [editingCustom,setEditingCustom]=useState<Record<string,boolean>>({});
   const [editingStandard,setEditingStandard]=useState<Partial<Record<keyof SystemReplies,boolean>>>({});
   const [ruleQuestions,setRuleQuestions]=useState<Record<string,string>>({});
   const [simSource,setSimSource]=useState<'draft'|'published'>('draft');
   const dirty=!!knowledge&&!!draft&&JSON.stringify(knowledge)!==JSON.stringify(draft.knowledge);
+  useEffect(()=>{
+    if(!newFocus)return;
+    const title=document.getElementById('training-title-'+newFocus);
+    if(title){title.scrollIntoView({block:'center'});title.focus({preventScroll:true});}
+    setNewFocus(null);
+  },[newFocus]);
   async function call(body?:unknown,signal?:AbortSignal){
     if(!user)throw Error('unauthorized');
     const response=await fetch(endpoint,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal});
@@ -54,7 +77,7 @@ export default function TrainingPage(){
   }
   async function load(signal?:AbortSignal){
     const data=await call(undefined,signal);if(signal?.aborted)return;
-    setDraft(data.draft);setPublished(data.published);setKnowledge(data.draft.knowledge);setMessage('');setRuleStatus({});setRuleQuestions({});setEditingStandard({});setStandardFilter('all');
+    setDraft(data.draft);setPublished(data.published);setKnowledge(data.draft.knowledge);setMessage('');setRuleStatus({});setRuleQuestions({});setEditingStandard({});setEditingCustom({});setStandardFilter('all');
   }
   useEffect(()=>{setKnowledge(null);setDraft(null);setPublished(null);setAuthMessage('');setSimulation(null);
     if(!user)return;const ctrl=new AbortController();
@@ -66,12 +89,41 @@ export default function TrainingPage(){
     catch{setAuthMessage('Não foi possível entrar. Confira suas credenciais.');}finally{setBusy(false);}}
   async function logout(){if(!auth||busy)return;setBusy(true);try{await signOut(auth);}finally{setBusy(false);}}
   function updateSector(values:Partial<Knowledge['sectors'][Sector]>){setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[sector]:{...prev.sectors[sector],...values}}}:prev);}
-  function updateEntry(id:string,value:Partial<RuleEntry>){setRuleStatus(prev=>({...prev,[id]:''}));setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[sector]:{...prev.sectors[sector],entries:prev.sectors[sector].entries.map(e=>e.id===id?{...e,...value}:e)}}}:prev);}
-  function addEntry(){if(!knowledge||knowledge.sectors[sector].entries.length>=30)return;updateSector({entries:[...knowledge.sectors[sector].entries,{id:crypto.randomUUID(),title:'',keywords:[''],response:'',enabled:true}]});}
-  function removeEntry(id:string){if(knowledge)updateSector({entries:knowledge.sectors[sector].entries.filter(e=>e.id!==id)});}
+  function updateEntry(owner:Sector,id:string,value:Partial<RuleEntry>){
+    setRuleStatus(prev=>({...prev,[id]:''}));
+    setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[owner]:{...prev.sectors[owner],entries:prev.sectors[owner].entries.map(e=>e.id===id?{...e,...value}:e)}}}:prev);
+  }
+  function addEntry(){
+    if(!knowledge||busy)return;
+    const owner=standardFilter==='all'?(sectors.find(id=>knowledge.sectors[id].entries.length<30)??'agendamento'):standardFilter;
+    if(knowledge.sectors[owner].entries.length>=30)return;
+    const id=crypto.randomUUID();
+    setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[owner]:{...prev.sectors[owner],entries:[...prev.sectors[owner].entries,{id,title:'',keywords:[''],response:'',enabled:true}]}}}:prev);
+    setEditingCustom(prev=>({...prev,[id]:true}));setNewFocus(id);
+  }
+  function moveEntry(owner:Sector,id:string,destination:Sector){
+    if(owner===destination||!knowledge||busy)return;
+    const entry=knowledge.sectors[owner].entries.find(item=>item.id===id);
+    if(!entry)return;
+    if(knowledge.sectors[destination].entries.length>=30){setRuleStatus(prev=>({...prev,[id]:'Este setor atingiu o limite de 30 respostas.'}));return;}
+    setRuleStatus(prev=>({...prev,[id]:''}));
+    setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[owner]:{...prev.sectors[owner],entries:prev.sectors[owner].entries.filter(item=>item.id!==id)},[destination]:{...prev.sectors[destination],entries:[...prev.sectors[destination].entries,entry]}}}:prev);
+  }
+  function removeEntry(owner:Sector,id:string){
+    setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[owner]:{...prev.sectors[owner],entries:prev.sectors[owner].entries.filter(e=>e.id!==id)}}}:prev);
+    setEditingCustom(prev=>({...prev,[id]:false}));
+  }
+  function cancelCustomEdit(owner:Sector,id:string){
+    if(!draft||busy)return;
+    const original=sectors.find(sector=>draft.knowledge.sectors[sector].entries.some(entry=>entry.id===id));
+    if(original) setKnowledge(prev=>prev?alignSavedEntries(ruleFrom(prev,{kind:'custom',sector:original,id},draft.knowledge),draft.knowledge):prev);
+    else removeEntry(owner,id);
+    setEditingCustom(prev=>({...prev,[id]:false}));
+    setRuleStatus(prev=>({...prev,[id]:'Edição cancelada.'}));
+  }
   const errorMessage=(error:unknown)=>error instanceof Error&&error.message==='409'?'Outra alteração foi salva. Atualize a página antes de tentar novamente.':'Confira se os campos de respostas e palavras-chave estão preenchidos. Se persistir, tente novamente.';
   async function save(){if(!knowledge||!draft||busy)return;setBusy(true);setMessage('');try{
-    const result=await call({action:'save',knowledge,expectedRevision:draft.revision});setDraft(result.draft);setKnowledge(result.draft.knowledge);setEditingStandard({});setMessage('Rascunho salvo. O WhatsApp ainda utiliza a versão ativa.');
+    const result=await call({action:'save',knowledge,expectedRevision:draft.revision});setDraft(result.draft);setKnowledge(result.draft.knowledge);setEditingStandard({});setEditingCustom({});setMessage('Rascunho salvo. O WhatsApp ainda utiliza a versão ativa.');
   }catch(e){setMessage(errorMessage(e));}finally{setBusy(false);}}
   async function saveRule(target:Target){
     if(!knowledge||!draft||busy)return;
@@ -88,16 +140,13 @@ export default function TrainingPage(){
         const merged=ruleFrom(prev,target,saved.knowledge);
         if(target.kind==='standard'&&saved.knowledge.systemKeywords)merged.systemKeywords={...saved.knowledge.systemKeywords,...merged.systemKeywords};
         if(target.kind==='standard'&&saved.knowledge.systemSectors)merged.systemSectors={...saved.knowledge.systemSectors,...merged.systemSectors};
-        if(target.kind==='custom'){
-          const local=merged.sectors[target.sector].entries,savedEntries=saved.knowledge.sectors[target.sector].entries;
-          const byId=new Map(local.map(item=>[item.id,item]));
-          const savedIds=new Set(savedEntries.map(item=>item.id));
-          const ordered=savedEntries.flatMap(item=>{const present=byId.get(item.id);return present?[present]:[];});
-          merged.sectors[target.sector]={...merged.sectors[target.sector],entries:[...ordered,...local.filter(item=>!savedIds.has(item.id))]};
-        }
+        if(target.kind==='custom')return alignSavedEntries(merged,saved.knowledge);
         return merged;
       });
       if(target.kind==='standard')setEditingStandard(prev=>({...prev,[target.key]:false}));
+      else setEditingCustom(prev=>({...prev,[target.id]:false}));
+      const savedSector=target.kind==='standard'?systemSector(saved.knowledge,target.key):target.sector;
+      if(standardFilter!=='all'&&standardFilter!==savedSector)setStandardFilter(savedSector);
       setRuleStatus(prev=>({...prev,[id]:'Regra salva no rascunho. A versão ativa no WhatsApp não foi alterada.'}));
     }catch(e){setRuleStatus(prev=>({...prev,[id]:errorMessage(e)}));}finally{setBusy(false);}
   }
@@ -116,7 +165,7 @@ export default function TrainingPage(){
       const response=result.result as Simulation;
       setSimulation(response);setSimState(response.nextState);
       const standardSources={asoForm:'aso_form',serviceInfo:'service_info',addressReply:'address',handoffReply:'handoff'};
-      const expected=target.kind==='custom'?response.entryId===target.id:response.source===standardSources[target.key]&&response.body===selected.systemReplies[target.key]&&response.sector===systemSector(selected,target.key);
+      const expected=target.kind==='custom'?response.entryId===target.id&&response.sector===target.sector:response.source===standardSources[target.key]&&response.body===selected.systemReplies[target.key]&&response.sector===systemSector(selected,target.key);
       setRuleStatus(prev=>({...prev,[id]:expected?'Teste concluído: a regra foi reconhecida. Confira a resposta no simulador.':'Teste concluído: outra regra, bloqueio ou encaminhamento humano prevaleceu. Confira o simulador.'}));
     }catch(e){setRuleStatus(prev=>({...prev,[id]:errorMessage(e)}));}finally{setBusy(false);}
   }
@@ -165,19 +214,20 @@ export default function TrainingPage(){
       {message&&<p role="status" className="rounded-md border p-3 text-sm">{message}</p>}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         <section className="rounded-lg border p-4 sm:p-5 space-y-4" aria-label="Editor de conhecimento"><fieldset disabled={busy} className="min-w-0 space-y-4">
-          <div className="flex flex-wrap gap-2 border-b pb-3">{([['contexto','Contexto geral'],['setores','Conhecimento por setor'],['respostas','Respostas padrão']] as [Tab,string][]).map(([id,label])=><button key={id} aria-pressed={tab===id} className={tab===id?primary:button} onClick={()=>setTab(id)}>{label}</button>)}</div>
-          {tab==='contexto'&&<div className="space-y-3"><h2 className="text-lg font-semibold">Instruções da empresa</h2><p className="text-sm text-muted-foreground">Contexto interno para documentar políticas, tom e limites. Nesta versão baseada em regras, orientações livres são registradas para consulta; para alterar uma resposta real, cadastre uma regra ou edite as respostas padrão.</p><label className="block space-y-1 text-sm">Contexto geral<textarea rows={11} className={field} value={knowledge.context} maxLength={8000} onChange={e=>setKnowledge({...knowledge,context:e.target.value})}/></label></div>}
-          {tab==='setores'&&<div className="space-y-4"><h2 className="text-lg font-semibold">Conhecimento por setor</h2><label className="block space-y-1 text-sm">Setor<select className={field} value={sector} onChange={e=>setSector(e.target.value as Sector)}>{sectors.map(id=><option key={id} value={id}>{labels[id]}</option>)}</select></label>
-            <label className="block space-y-1 text-sm">Contexto interno do setor<textarea rows={4} className={field} value={knowledge.sectors[sector].context} onChange={e=>updateSector({context:e.target.value})} maxLength={8000}/></label>
-            <p className="text-sm text-muted-foreground">Cadastre perguntas ou palavras-chave alternativas, uma por linha, e a resposta aprovada. O bot reconhece variações cadastradas, ignora acentos e maiúsculas; respostas conflitantes vão para revisão humana. Salve cada regra individualmente ou use o botão geral. Testar regra usa as alterações desta regra e as demais regras salvas, sem enviar mensagens.</p>
-            <div className="flex justify-between items-center"><h3 className="font-semibold">Perguntas e respostas ({knowledge.sectors[sector].entries.length})</h3><button onClick={addEntry} className={button} disabled={knowledge.sectors[sector].entries.length>=30}>+ Nova regra</button></div>
-            {knowledge.sectors[sector].entries.length===0?<p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Nenhuma regra personalizada. Adicione a primeira.</p>:knowledge.sectors[sector].entries.map(entry=><div key={entry.id} className="rounded-md border p-3 space-y-3"><div className="flex justify-between gap-3"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.enabled} onChange={e=>updateEntry(entry.id,{enabled:e.target.checked})}/>Ativa</label><button className="text-sm text-destructive" onClick={()=>removeEntry(entry.id)}>Remover regra</button></div><label className="block space-y-1 text-sm">Título<input className={field} value={entry.title} maxLength={120} onChange={e=>updateEntry(entry.id,{title:e.target.value})} placeholder="Ex.: Segunda via de boleto"/></label><label className="block space-y-1 text-sm">Palavras-chave / frases principais<textarea rows={3} className={field} value={entry.keywords.join('\n')} onChange={e=>updateEntry(entry.id,{keywords:e.target.value.split('\n')})} placeholder="segunda via de boleto"/></label><label className="block space-y-1 text-sm">Sinônimos e expressões equivalentes<textarea rows={3} className={field} value={(entry.synonyms??[]).join('\n')} onChange={e=>updateEntry(entry.id,{synonyms:e.target.value?e.target.value.split('\n'):[]})} placeholder={'2ª via de boleto\nreenviar cobrança'}/></label><label className="block space-y-1 text-sm">Resposta aprovada<textarea rows={5} className={field} maxLength={1900} value={entry.response} onChange={e=>updateEntry(entry.id,{response:e.target.value})}/></label>{ruleActions({kind:'custom',sector,id:entry.id},terms(entry.keywords)[0]??terms(entry.synonyms??[])[0]??'')}</div>)}
+          <div className="flex flex-wrap gap-2 border-b pb-3">{([['contexto','Contexto geral'],['setores','Contexto por setor'],['respostas','Respostas padrão']] as [Tab,string][]).map(([id,label])=><button key={id} aria-pressed={tab===id} className={tab===id?primary:button} onClick={()=>setTab(id)}>{label}</button>)}</div>
+          {tab==='contexto'&&<div className="space-y-3"><h2 className="text-lg font-semibold">Instruções da empresa</h2><p className="text-sm text-muted-foreground">Contexto interno para documentar políticas, tom e limites. Nesta versão baseada em regras, orientações livres são registradas para consulta; para alterar uma resposta real, use a aba Respostas padrão.</p><label className="block space-y-1 text-sm">Contexto geral<textarea rows={11} className={field} value={knowledge.context} maxLength={8000} onChange={e=>setKnowledge({...knowledge,context:e.target.value})}/></label></div>}
+          {tab==='setores'&&<div className="space-y-4">
+            <h2 className="text-lg font-semibold">Contexto por setor</h2>
+            <p className="text-sm text-muted-foreground">Registre orientações internas dos departamentos. Todas as mensagens automáticas, palavras-chave e sinônimos ficam na aba Respostas padrão.</p>
+            <label className="block space-y-1 text-sm">Setor<select className={field} value={sector} onChange={e=>setSector(e.target.value as Sector)}>{sectors.map(id=><option key={id} value={id}>{labels[id]}</option>)}</select></label>
+            <label className="block space-y-1 text-sm">Contexto interno do setor<textarea rows={7} className={field} value={knowledge.sectors[sector].context} onChange={e=>updateSector({context:e.target.value})} maxLength={8000}/></label>
+            <button type="button" className={button} onClick={()=>setTab('respostas')}>Gerenciar respostas padrão</button>
           </div>}
           {tab==='respostas'&&<div className="space-y-4">
-            <h2 className="text-lg font-semibold">Respostas padrão</h2>
-            <p className="text-sm text-muted-foreground">Clique em Editar para alterar o setor responsável, o texto ou cadastrar sinônimos adicionais. Os gatilhos originais continuam preservados. Salvar regra grava apenas no rascunho.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold">Respostas padrão</h2><button type="button" className={primary} onClick={addEntry} disabled={standardFilter==='all'?sectors.every(id=>knowledge.sectors[id].entries.length>=30):knowledge.sectors[standardFilter].entries.length>=30}>+ Nova resposta</button></div>
+            <p className="text-sm text-muted-foreground">Todas as respostas automáticas ficam aqui. Cadastre novas respostas ou clique em Editar. As quatro respostas originais conservam seus gatilhos e comportamentos especiais. Salvar regra grava apenas no rascunho; Testar regra não envia mensagens.</p>
             <label className="block space-y-1 text-sm">Filtrar por setor<select className={field} value={standardFilter} onChange={e=>setStandardFilter(e.target.value as Sector|'all')}><option value="all">Todos os setores</option>{sectors.map(id=><option key={id} value={id}>{labels[id]}</option>)}</select></label>
-            {!(Object.keys(replyLabels) as (keyof SystemReplies)[]).some(key=>standardFilter==='all'||systemSector(knowledge,key)===standardFilter||editingStandard[key])&&<p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Nenhuma resposta padrão vinculada a este setor.</p>}
+            {!(Object.keys(replyLabels) as (keyof SystemReplies)[]).some(key=>standardFilter==='all'||systemSector(knowledge,key)===standardFilter||editingStandard[key])&&!sectors.some(id=>knowledge.sectors[id].entries.some(entry=>standardFilter==='all'||standardFilter===id||editingCustom[entry.id]))&&<p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Nenhuma resposta padrão vinculada a este setor.</p>}
             {(Object.keys(replyLabels) as (keyof SystemReplies)[]).filter(key=>standardFilter==='all'||systemSector(knowledge,key)===standardFilter||editingStandard[key]).map(key=>{
               const editing=!!editingStandard[key];
               return <article key={key} className="rounded-md border p-3 space-y-3" aria-label={replyLabels[key]}>
@@ -195,6 +245,24 @@ export default function TrainingPage(){
                 {ruleActions({kind:'standard',key},standardExamples[key],editing)}
               </article>;
             })}
+            {sectors.flatMap(owner=>knowledge.sectors[owner].entries.filter(entry=>standardFilter==='all'||standardFilter===owner||editingCustom[entry.id]).map(entry=>{
+              const editing=!!editingCustom[entry.id];
+              return <article key={entry.id} className="rounded-md border p-3 space-y-3" aria-label={entry.title||'Nova resposta personalizada'}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div><h3 className="font-semibold">{entry.title||'Nova resposta'}</h3><span className="text-xs text-muted-foreground">{labels[owner]} · {entry.enabled?'Ativa no rascunho':'Desativada no rascunho'}</span></div>
+                  {editing?<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">Em edição</span><button type="button" className={button} onClick={()=>cancelCustomEdit(owner,entry.id)}>Cancelar</button></div>:<button type="button" className={button} aria-label={'Editar '+(entry.title||'resposta')} onClick={()=>{setEditingCustom(prev=>({...prev,[entry.id]:true}));setRuleStatus(prev=>({...prev,[entry.id]:''}));}}>Editar</button>}
+                </div>
+                <label className="block space-y-1 text-sm">Título<input id={'training-title-'+entry.id} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} value={entry.title} maxLength={120} onChange={e=>updateEntry(owner,entry.id,{title:e.target.value})} placeholder="Ex.: Segunda via de boleto"/></label>
+                <label className="block space-y-1 text-sm">Setor responsável<select aria-label={'Setor responsável: '+(entry.title||'Nova resposta')} className={field+(!editing?' bg-muted/40':'')} disabled={!editing} value={owner} onChange={e=>moveEntry(owner,entry.id,e.target.value as Sector)}>{sectors.map(id=><option key={id} value={id}>{labels[id]}</option>)}</select></label>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={entry.enabled} disabled={!editing} onChange={e=>updateEntry(owner,entry.id,{enabled:e.target.checked})}/>Resposta ativa no rascunho</label>
+                <label className="block space-y-1 text-sm">Palavras-chave / frases principais<textarea rows={3} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} value={entry.keywords.join('\n')} onChange={e=>updateEntry(owner,entry.id,{keywords:e.target.value.split('\n')})} placeholder="Uma expressão por linha"/></label>
+                <label className="block space-y-1 text-sm">Sinônimos e expressões equivalentes<textarea rows={3} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} value={(entry.synonyms??[]).join('\n')} onChange={e=>updateEntry(owner,entry.id,{synonyms:e.target.value?e.target.value.split('\n'):[]})} placeholder="Uma expressão por linha"/></label>
+                <label className="block space-y-1 text-sm">Resposta aprovada<textarea rows={5} className={field+(!editing?' bg-muted/40':'')} readOnly={!editing} maxLength={1900} value={entry.response} onChange={e=>updateEntry(owner,entry.id,{response:e.target.value})}/></label>
+                {ruleActions({kind:'custom',sector:owner,id:entry.id},terms(entry.keywords)[0]??terms(entry.synonyms??[])[0]??'',editing)}
+                {editing&&<button type="button" className="text-sm text-destructive" onClick={()=>removeEntry(owner,entry.id)}>Remover do rascunho</button>}
+              </article>;
+            }))}
+
           </div>}
         </fieldset></section>
         <aside className="rounded-lg border p-4 sm:p-5 space-y-4" aria-label="Simulador do agente">
