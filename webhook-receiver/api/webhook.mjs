@@ -98,14 +98,14 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     const last=Date.parse(f.lastAddressAt?.timestampValue??'');
     const withinAddressWindow=status==='endereco_informado' && Number.isFinite(last) && Date.now()-last<24*60*60*1000;
     const repeated=withinAddressWindow && f.lastEventDigest?.stringValue!==event;
-    const escalate=intent.human || (intent.address && (repeated || intent.resistance)) || (intent.resistance && withinAddressWindow);
+    const escalate=intent.human || intent.review || (intent.address && (repeated || intent.resistance)) || (intent.resistance && withinAddressWindow);
     if(!escalate && !intent.address) return candidate.body;
     if(!escalate && withinAddressWindow && f.lastEventDigest?.stringValue===event) return candidate.body;
     const now=new Date().toISOString();
     const fields={
-      environment:{stringValue:'test'},sector:{stringValue:'agendamento'},
+      environment:{stringValue:'test'},sector:{stringValue:intent.review?'central_relacionamento':'agendamento'},
       status:{stringValue:escalate?'pendente':'endereco_informado'},
-      reason:{stringValue:escalate?(intent.human?'human_requested':'address_insistence'):'address_info'},
+      reason:{stringValue:escalate?(intent.human?'human_requested':intent.review?'unmatched_rule':'address_insistence'):'address_info'},
       lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},
       createdAt:{timestampValue:now},updatedAt:{timestampValue:now}
     };
@@ -316,9 +316,11 @@ async function handler(request) {
             }
             const selected=selectKnowledgeReply(message,knowledge,(intake?.appointment || intake?.missing.length ? intake.draftReply : null));
             triageCounts[selected.sector]=(triageCounts[selected.sector]??0)+1;
-            const body=selected.body;
-            const candidate=replyCandidate(message,body ?? (intent.resistance?'__handoff_check__':null),outbound);
-            if (candidate) replies.push({...candidate,body,intent});
+            const effective=selected.intent;
+            const review=!selected.body&&safeForKnowledge(message)&&!effective.resistance;
+            const body=review?knowledge.systemReplies.handoffReply:selected.body;
+            const candidate=replyCandidate(message,body ?? (effective.resistance?'__handoff_check__':null),outbound);
+            if (candidate) replies.push({...candidate,body,intent:{...effective,review}});
           }
         }
       }
