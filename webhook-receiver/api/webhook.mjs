@@ -123,6 +123,25 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
   throw new Error('handoff_conflict');
 }
 
+// Only fixed diagnostic labels and bounded numeric metadata are logged. Never log Meta's raw error message, request, or credential.
+function metaSendDiagnostic(result,status) {
+  const e=result?.error??{};
+  const message=[e.message,e.error_user_title,e.error_user_msg,e.error_data?.details].filter(v=>typeof v==='string').join(' ').slice(0,4000).toLowerCase();
+  const hints=[];
+  const checks=[
+    ['app_permission',/application does not have permission|app does not have permission|app permission|application permission/],
+    ['missing_scope',/whatsapp_business_messaging|whatsapp_business_management|missing permission|requires permission|permission is not granted/],
+    ['app_mode_or_access',/development mode|live mode|advanced access|standard access|app review|app not active|app is not active/],
+    ['system_user_or_asset',/system user|business asset|business account|assigned|not authorized to access|not authorised to access/],
+    ['phone_or_recipient',/phone number|recipient|allow.?list|test number|test account/],
+    ['token_or_auth',/access token|oauth|expired|invalid token/],
+    ['permission_denied',/permission|not authorized|not authorised|access denied|not allowed/],
+  ];
+  for(const [name,pattern] of checks)if(pattern.test(message))hints.push(name);
+  const n=v=>Number.isSafeInteger(v)&&v>=0&&v<=999999999?v:null;
+  const type=typeof e.type==='string'&&['OAuthException','GraphMethodException','FacebookApiException','APIException'].includes(e.type)?e.type:null;
+  return {httpStatus:n(status),code:n(e.code),subcode:n(e.error_subcode),type,hints,hasDetails:message.length>0};
+}
 async function sendTestReply(candidate,config,accessToken,secret) {
   const digest=createHmac('sha256',secret).update('reply:').update(candidate.id).digest('hex');
   const collection='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-reply-attempts';
@@ -145,6 +164,7 @@ async function sendTestReply(candidate,config,accessToken,secret) {
     if (response.ok && typeof result?.messages?.[0]?.id==='string') state='accepted';
     else state='rejected';
     console.info('[WhatsApp test] automated reply '+state+(code===null?'':' code='+code));
+    if(state==='rejected')console.warn('[WhatsApp test] Meta send diagnostic '+JSON.stringify(metaSendDiagnostic(result,response.status)));
   } catch { console.warn('[WhatsApp test] automated reply outcome uncertain; no automatic retry'); }
   // Only technical outcome. No body, phone, message ID or API response is stored.
   const outcome=new URL(collection+'/'+digest);
