@@ -4,7 +4,18 @@ export async function requireWhatsAppIdentity(
   authorization: string | null,
   request: typeof fetch = fetch,
 ): Promise<string> {
-  const apiKey = (process.env.FIREBASE_AUTH_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '').trim();
+  return lookupIdentity(authorization, (process.env.FIREBASE_AUTH_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '').trim(), request);
+}
+
+export async function requireWhatsAppIsolatedIdentity(authorization: string | null, request: typeof fetch = fetch): Promise<string> {
+  const apiKey = (process.env.NEXT_PUBLIC_WHATSAPP_TEST_AUTH_API_KEY || '').trim();
+  if (!apiKey || process.env.NEXT_PUBLIC_WHATSAPP_TEST_AUTH_PROJECT_ID !== 'florencio-whatsapp-auth-teste') throw Error('ADMIN_CONFIGURATION_MISSING');
+  const uid = await lookupIdentity(authorization, apiKey, request);
+  if (!/^[A-Za-z0-9_-]{1,119}$/.test(uid)) throw Error('ADMIN_UNAUTHORIZED');
+  return 'testauth_' + uid;
+}
+
+async function lookupIdentity(authorization: string | null, apiKey: string, request: typeof fetch): Promise<string> {
   const match = /^Bearer ([^\s]+)$/.exec(authorization ?? '');
   if (!apiKey) throw new Error('ADMIN_CONFIGURATION_MISSING');
   if (!match || match[1].length > 8192) {

@@ -1,5 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
-import {requireWhatsAppIdentity,isWhatsAppAdministrator} from '@/lib/whatsapp/admin.server';
+import {requireWhatsAppIdentity,requireWhatsAppIsolatedIdentity,isWhatsAppAdministrator} from '@/lib/whatsapp/admin.server';
 import {getTeamMembers,saveTeamMembers,setMyAvailability} from '@/lib/whatsapp/team-storage.server';
 import {listTestHandoffs,updateTestHandoffStatus} from '@/lib/whatsapp/storage.server';
 import {memberMayAccess,type TeamAvailability} from '../../../../../webhook-receiver/lib/training.mjs';
@@ -11,6 +11,7 @@ const reply=(status:number,body:Record<string,unknown>)=>NextResponse.json(body,
 async function identity(req:NextRequest,mutating:boolean){
   if(process.env.VERCEL_ENV!=='preview'||process.env.VERCEL_GIT_COMMIT_REF!=='feat/whatsapp-embedded-signup')throw Error('DISABLED');
   if(mutating&&(!process.env.WHATSAPP_SIGNUP_ORIGIN||req.headers.get('origin')!==process.env.WHATSAPP_SIGNUP_ORIGIN))throw Error('MEMBERS_FORBIDDEN');
+  if(req.headers.get('x-whatsapp-test-auth')==='isolated')return {uid:await requireWhatsAppIsolatedIdentity(req.headers.get('authorization')),manager:false};
   const uid=await requireWhatsAppIdentity(req.headers.get('authorization'));
   return {uid,manager:isWhatsAppAdministrator(uid)};
 }

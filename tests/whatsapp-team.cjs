@@ -28,12 +28,13 @@ function handoff(id,sector,assigneeUid,assignee){
  return {name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs/'+id,updateTime:stamp,fields:{environment:str('test'),sector:str(sector),status:str('pendente'),reason:str('human_requested'),assigneeUid:str(assigneeUid),assignee:str(assignee),createdAt:{timestampValue:stamp},updatedAt:{timestampValue:stamp}}};
 }
 const records=new Map([[id1,handoff(id1,'financeiro',finance,'Teste 01')],[id2,handoff(id2,'agendamento',appointments,'Teste 02')],[id3,handoff(id3,'agendamento',finance,'Teste 01')]]);
-Object.assign(process.env,{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'feat/whatsapp-embedded-signup',WHATSAPP_SIGNUP_ORIGIN:origin,FIREBASE_AUTH_API_KEY:'mock',WHATSAPP_ADMIN_UIDS:manager,WHATSAPP_FIRESTORE_PROJECT_ID:'mock-project',WHATSAPP_FIRESTORE_CLIENT_EMAIL:'mock@example.test',WHATSAPP_FIRESTORE_PRIVATE_KEY:crypto.generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'})});
+Object.assign(process.env,{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'feat/whatsapp-embedded-signup',WHATSAPP_SIGNUP_ORIGIN:origin,FIREBASE_AUTH_API_KEY:'mock',NEXT_PUBLIC_WHATSAPP_TEST_AUTH_API_KEY:'mock-isolated',NEXT_PUBLIC_WHATSAPP_TEST_AUTH_PROJECT_ID:'florencio-whatsapp-auth-teste',WHATSAPP_ADMIN_UIDS:manager,WHATSAPP_FIRESTORE_PROJECT_ID:'mock-project',WHATSAPP_FIRESTORE_CLIENT_EMAIL:'mock@example.test',WHATSAPP_FIRESTORE_PRIVATE_KEY:crypto.generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'})});
 const oldFetch=global.fetch;
 global.fetch=async(url,opts={})=>{
   const u=new URL(String(url));const method=opts.method??'GET';
   if(u.hostname==='identitytoolkit.googleapis.com'){
     const id=JSON.parse(opts.body).idToken;
+    if(u.searchParams.get('key')==='mock-isolated')return id==='isolated-fake'?Response.json({users:[{localId:'isolated-fake'}]}):Response.json({error:{message:'INVALID_ID_TOKEN'}},{status:400});
     return [manager,finance,appointments,unlinked].includes(id)?Response.json({users:[{localId:id}]}):Response.json({error:{message:'INVALID_ID_TOKEN'}},{status:400});
   }
   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'mock'});
@@ -52,6 +53,10 @@ async function main(){
  const route=load('src/app/api/whatsapp/team/route');
  const req=(user,method='GET',body,requestOrigin=origin)=>new Request(origin+'/api/whatsapp/team',{method,headers:{Authorization:'Bearer '+user,Origin:requestOrigin,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
  const get=async user=>{const response=await route.GET(req(user));assert.equal(response.status,200);return response.json();};
+ const isolatedReq=(method='GET',body)=>new Request(origin+'/api/whatsapp/team',{method,headers:{Authorization:'Bearer isolated-fake','X-WhatsApp-Test-Auth':'isolated',Origin:origin,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+ const isolated=await route.GET(isolatedReq());assert.equal(isolated.status,200);assert.deepEqual(await isolated.json(),{uid:'testauth_isolated-fake',role:'unlinked',member:null,items:[]});
+ assert.equal((await route.GET(req('isolated-fake'))).status,403);
+ assert.equal((await route.PUT(isolatedReq('PUT',{revision:1,members:[]}))).status,403);
  const all=await get(manager);assert.equal(all.role,'manager');assert.equal(all.items.length,3);assert.equal(all.team.members.length,2);
  const fv=await get(finance),av=await get(appointments);assert.equal(fv.role,'member');assert.equal(av.role,'member');
  assert.deepEqual(fv.items.map(i=>i.id),[id1]);assert.deepEqual(av.items.map(i=>i.id),[id2]);assert.equal(fv.team,undefined);assert.equal(av.team,undefined);

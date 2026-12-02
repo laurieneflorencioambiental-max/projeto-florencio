@@ -21,6 +21,7 @@ export default function RootLayout({
   children: ReactNode;
 }>) {
   const pathname = usePathname();
+  const isIsolatedLogin = pathname === '/settings/whatsapp/team/test-login';
   const isLoginPage = pathname === '/login';
   const isWhatsAppAppointmentTest = pathname === '/settings/whatsapp/appointments';
   const isProposalPage = pathname.startsWith('/proposal/');
@@ -87,6 +88,8 @@ export default function RootLayout({
       <body className="font-body antialiased">
         {isInMaintenance ? (
           <MaintenancePage />
+        ) : isIsolatedLogin ? (
+          <>{children}<Toaster /></>
         ) : (
           <FirebaseClientProvider>
             {!isWhatsAppAppointmentTest && <DynamicFavicon />}
