@@ -1,13 +1,12 @@
 import 'server-only';
 
-export async function requireWhatsAppAdministrator(
+export async function requireWhatsAppIdentity(
   authorization: string | null,
   request: typeof fetch = fetch,
 ): Promise<string> {
   const apiKey = (process.env.FIREBASE_AUTH_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '').trim();
-  const adminUids = (process.env.WHATSAPP_ADMIN_UIDS ?? '').split(',').map(s => s.trim()).filter(Boolean);
   const match = /^Bearer ([^\s]+)$/.exec(authorization ?? '');
-  if (!apiKey || !adminUids.length) throw new Error('ADMIN_CONFIGURATION_MISSING');
+  if (!apiKey) throw new Error('ADMIN_CONFIGURATION_MISSING');
   if (!match || match[1].length > 8192) {
     console.warn('[whatsapp-auth] missing_or_invalid_bearer');
     throw new Error('ADMIN_UNAUTHORIZED');
@@ -52,9 +51,16 @@ export async function requireWhatsAppAdministrator(
     console.warn('[whatsapp-auth] user_not_active');
     throw new Error('ADMIN_UNAUTHORIZED');
   }
-  if (!adminUids.includes(uid)) {
-    console.warn('[whatsapp-auth] administrator_not_listed');
-    throw new Error('ADMIN_UNAUTHORIZED');
-  }
+  return uid;
+}
+
+export function isWhatsAppAdministrator(uid:string){
+  const admins=(process.env.WHATSAPP_ADMIN_UIDS??'').split(',').map(s=>s.trim()).filter(Boolean);
+  if(!admins.length)throw Error('ADMIN_CONFIGURATION_MISSING');
+  return admins.includes(uid);
+}
+export async function requireWhatsAppAdministrator(authorization:string|null,request:typeof fetch=fetch){
+  const uid=await requireWhatsAppIdentity(authorization,request);
+  if(!isWhatsAppAdministrator(uid))throw Error('ADMIN_UNAUTHORIZED');
   return uid;
 }

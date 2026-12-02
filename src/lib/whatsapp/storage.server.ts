@@ -1,6 +1,6 @@
 import 'server-only';
 import { createSign } from 'node:crypto';
-import {readTestRoster,validateTestRoster,type TestRoster} from '../../../webhook-receiver/lib/training.mjs';
+import {readTestRoster,validateTestRoster,memberMayAccess,type TestMember,type TestRoster} from '../../../webhook-receiver/lib/training.mjs';
 import { sealBusinessToken } from './token-vault.server';
 import { parseAppointmentInput, parseAppointmentStatus, type Appointment, type AppointmentInput, type AppointmentStatus } from './appointment-intake';
 
@@ -173,7 +173,7 @@ export async function updateTestAppointmentStatus(id:string,status:AppointmentSt
 
 export type TestHandoffStatus = 'pendente'|'em_atendimento'|'resolvido';
 export type TestHandoff = {
-  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule';sector:'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';createdAt:string;updatedAt:string;assignee:string|null;
+  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule';sector:'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';createdAt:string;updatedAt:string;assignee:string|null;assigneeUid:string|null;
 };
 const handoffIdPattern=/^[a-f0-9]{64}$/;
 function handoffUrl(project:string) {
@@ -189,7 +189,7 @@ function mapHandoff(doc:unknown):TestHandoff|null {
   const reason=f.reason?.stringValue;
   if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested','unmatched_rule'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
   return {id,status:status as TestHandoffStatus,reason:reason as TestHandoff['reason'],sector:f.sector?.stringValue as TestHandoff['sector'],
-    createdAt:f.createdAt?.timestampValue??'',updatedAt:f.updatedAt?.timestampValue??'',assignee:/^Teste [0-9]{2}$/.test(f.assignee?.stringValue??'')?f.assignee!.stringValue!:null};
+    createdAt:f.createdAt?.timestampValue??'',updatedAt:f.updatedAt?.timestampValue??'',assignee:/^Teste [0-9]{2}$/.test(f.assignee?.stringValue??'')?f.assignee!.stringValue!:null,assigneeUid:/^[A-Za-z0-9_-]{1,128}$/.test(f.assigneeUid?.stringValue??'')?f.assigneeUid!.stringValue!:null};
 }
 export async function listTestHandoffs(request:typeof fetch=fetch):Promise<TestHandoff[]> {
   const cfg=config(),token=await accessToken(request,cfg);const url=handoffUrl(cfg.project);
@@ -200,7 +200,7 @@ export async function listTestHandoffs(request:typeof fetch=fetch):Promise<TestH
   if(data.documents!==undefined && !Array.isArray(data.documents)) throw new Error('HANDOFF_STORAGE_FAILED');
   return (data.documents??[]).map(mapHandoff).filter((item:TestHandoff|null):item is TestHandoff=>item!==null);
 }
-export async function updateTestHandoffStatus(id:string,status:'em_atendimento'|'resolvido',request:typeof fetch=fetch):Promise<TestHandoff> {
+export async function updateTestHandoffStatus(id:string,status:'em_atendimento'|'resolvido',request:typeof fetch=fetch,member?:TestMember):Promise<TestHandoff> {
   if(!handoffIdPattern.test(id) || !['em_atendimento','resolvido'].includes(status)) throw new Error('HANDOFF_INVALID');
   const cfg=config(),token=await accessToken(request,cfg);const url=new URL(handoffUrl(cfg.project).href+'/'+id);
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
@@ -208,6 +208,7 @@ export async function updateTestHandoffStatus(id:string,status:'em_atendimento'|
   if(response.status===404) throw new Error('HANDOFF_NOT_FOUND');
   if(!response.ok) throw new Error('HANDOFF_STORAGE_FAILED');
   const doc=await response.json(),item=mapHandoff(doc);
+  if(member&&(!item||!memberMayAccess(item,member)))throw new Error('HANDOFF_FORBIDDEN');
   if(!item || typeof doc.updateTime!=='string' || (item.status==='resolvido') || (status==='em_atendimento' && item.status!=='pendente') || (status==='resolvido' && item.status!=='em_atendimento')) throw new Error('HANDOFF_CONFLICT');
   url.searchParams.set('currentDocument.updateTime',doc.updateTime);
   url.searchParams.append('updateMask.fieldPaths','status');url.searchParams.append('updateMask.fieldPaths','updatedAt');

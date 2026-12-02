@@ -16,3 +16,11 @@ export function defaultTestRoster():TestRoster;
 export function validateTestRoster(value:unknown):TestRoster;
 export function chooseTestAttendant(roster:TestRoster,sector:Sector,previous?:string):string|null;
 export function readTestRoster(project:string,token:string,request?:typeof fetch):Promise<{roster:TestRoster;revision:number;updateTime:string|null}>;
+
+export type TeamAvailability='available'|'busy'|'unavailable';
+export type TestMember={uid:string;label:string;sectors:Sector[];availability:TeamAvailability};
+export const TEAM_AVAILABILITIES:TeamAvailability[];
+export function validateTestMembers(value:unknown):TestMember[];
+export function memberMayAccess(item:{assigneeUid:string|null;sector:Sector},member:TestMember|null):boolean;
+export function chooseAvailableMember(members:TestMember[],sector:Sector,previous?:string):TestMember|null;
+export function readTestMembers(project:string,token:string,request?:typeof fetch):Promise<{members:TestMember[];revision:number;updateTime:string|null}>;

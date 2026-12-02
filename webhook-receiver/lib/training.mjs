@@ -339,3 +339,36 @@ export async function readTestRoster(project,token,request=fetch){
   if(fields?.environment?.stringValue!=='test'||typeof doc.updateTime!=='string'||!Number.isSafeInteger(revision)||revision<1)throw Error('ROSTER_UNAVAILABLE');
   return {roster:validateTestRoster(JSON.parse(fields.rosterJson.stringValue)),revision,updateTime:doc.updateTime};
 }
+
+/** Membership only controls access to the isolated WhatsApp test queue. */
+export const TEAM_AVAILABILITIES=['available','busy','unavailable'];
+export function validateTestMembers(value){
+  if(!Array.isArray(value)||value.length>48)throw Error('MEMBERS_INVALID');
+  const ids=new Set(),slots=new Set();
+  return value.map(row=>{
+    if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(k=>!['uid','label','sectors','availability'].includes(k))||typeof row.uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(row.uid)||ids.has(row.uid)||typeof row.label!=='string'||!/^Teste [0-9]{2}$/.test(row.label)||!Array.isArray(row.sectors)||row.sectors.length<1||row.sectors.length>SECTORS.length||row.sectors.some(s=>!SECTORS.includes(s))||new Set(row.sectors).size!==row.sectors.length||!TEAM_AVAILABILITIES.includes(row.availability))throw Error('MEMBERS_INVALID');
+    ids.add(row.uid);
+    // The same slot cannot represent two users within the same sector.
+    for(const sector of row.sectors){const key=sector+':'+row.label;if(slots.has(key))throw Error('MEMBERS_INVALID');slots.add(key);}
+    return {uid:row.uid,label:row.label,sectors:[...row.sectors],availability:row.availability};
+  });
+}
+export function memberMayAccess(item,member){
+  return !!item&&!!member&&item.assigneeUid===member.uid&&member.sectors.includes(item.sector);
+}
+export function chooseAvailableMember(members,sector,previous){
+  const ordered=validateTestMembers(members).filter(m=>m.sectors.includes(sector));
+  if(!ordered.length)return null;
+  const start=(ordered.findIndex(m=>m.label===previous)+1)%ordered.length;
+  for(let i=0;i<ordered.length;i++){const candidate=ordered[(start+i)%ordered.length];if(candidate.availability==='available')return candidate;}
+  return null;
+}
+export async function readTestMembers(project,token,request=fetch){
+  const url='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-team/members';
+  const response=await request(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(response.status===404)return {members:[],revision:0,updateTime:null};
+  if(!response.ok)throw Error('MEMBERS_UNAVAILABLE');
+  const doc=await response.json(),fields=doc.fields,revision=Number(fields?.revision?.integerValue);
+  if(fields?.environment?.stringValue!=='test'||typeof doc.updateTime!=='string'||!Number.isSafeInteger(revision)||revision<1)throw Error('MEMBERS_UNAVAILABLE');
+  return {members:validateTestMembers(JSON.parse(fields.membersJson.stringValue)),revision,updateTime:doc.updateTime};
+}
