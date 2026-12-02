@@ -126,21 +126,28 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
 // Only fixed diagnostic labels and bounded numeric metadata are logged. Never log Meta's raw error message, request, or credential.
 function metaSendDiagnostic(result,status) {
   const e=result?.error??{};
-  const message=[e.message,e.error_user_title,e.error_user_msg,e.error_data?.details].filter(v=>typeof v==='string').join(' ').slice(0,4000).toLowerCase();
+  const message=[e.message,e.error_user_title,e.error_user_msg,e.error_data?.details].filter(v=>typeof v==='string').join(' ').slice(0,4000).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   const hints=[];
   const checks=[
-    ['app_permission',/application does not have permission|app does not have permission|app permission|application permission/],
-    ['missing_scope',/whatsapp_business_messaging|whatsapp_business_management|missing permission|requires permission|permission is not granted/],
-    ['app_mode_or_access',/development mode|live mode|advanced access|standard access|app review|app not active|app is not active/],
-    ['system_user_or_asset',/system user|business asset|business account|assigned|not authorized to access|not authorised to access/],
-    ['phone_or_recipient',/phone number|recipient|allow.?list|test number|test account/],
-    ['token_or_auth',/access token|oauth|expired|invalid token/],
-    ['permission_denied',/permission|not authorized|not authorised|access denied|not allowed/],
+    ['app_permission',/application does not have permission|app does not have permission|app permission|application permission|aplicativo.*permissao|app.*permissao/],
+    ['missing_scope',/whatsapp_business_messaging|whatsapp_business_management|missing permission|requires permission|permission is not granted|permissao.*necessaria|permissao.*concedida/],
+    ['app_mode_or_access',/development mode|live mode|advanced access|standard access|app review|app not active|app is not active|app.*capability|application.*capability|modo de desenvolvimento|modo ativo|acesso avancado|acesso padrao|analise do app|aplicativo.*capacidade/],
+    ['system_user_or_asset',/system user|business asset|business account|assigned|not authorized to access|not authorised to access|usuario do sistema|ativo empresarial|conta empresarial|conta comercial|atribuido|nao autorizado/],
+    ['phone_or_recipient',/phone number|recipient|allow.?list|test number|test account|numero de telefone|destinatario|numero de teste|conta de teste/],
+    ['token_or_auth',/access token|oauth|expired|invalid token|token de acesso|expirado|token invalido/],
+    ['permission_denied',/permission|not authorized|not authorised|access denied|not allowed|permissao|permissoes|acesso negado|nao permitido|nao autorizado/],
+    ['unsupported_action',/unsupported|not supported|cannot perform|not available|nao suportad|nao disponivel|nao pode executar/],
   ];
   for(const [name,pattern] of checks)if(pattern.test(message))hints.push(name);
+  // Only fixed vocabulary can appear in the diagnostic description. Unknown strings,
+  // numbers, IDs, URLs, phone numbers, credentials and customer content are discarded.
+  const vocabulary=new Set(('application app does not have the capability to make this api call action permission permissions denied access token invalid expired user system business account asset assigned authorized authorised recipient phone number test mode development live advanced standard review messaging management whatsapp whatsapp_business_messaging whatsapp_business_management unsupported supported cannot perform available required requires missing revoked configured allowlist allowed error oauth exception request resource operation endpoint send message messages for of on in is are be has been with and or by from a an your you must can only may currently using aplicativo aplicacao app nao tem possui capacidade recurso chamada chamadas fazer realizar executar esta este acao permissao permissoes negado negada acesso token invalido expirado usuario sistema negocio empresarial comercial conta ativo atribuido autorizado autorizada destinatario telefone numero teste modo desenvolvimento ativo avancado padrao analise mensagem mensagens enviar envio whatsapp necessario necessaria exige requer ausente revogado configurado permitido erro solicitacao operacao endpoint para de do da dos das em com por e ou que o a os as um uma ao se foi ser pode apenas voce deve atualmente usando indisponivel suportado suportada disponivel').split(' '));
+  const rawWords=message.match(/[a-z0-9_]+/g)??[];
+  const safeWords=rawWords.slice(0,100).map(w=>vocabulary.has(w)?w:'[oculto]');
+  const reasonTemplate=safeWords.filter((word,index)=>word!=='[oculto]'||index===0||safeWords[index-1]!==word).join(' ');
   const n=v=>Number.isSafeInteger(v)&&v>=0&&v<=999999999?v:null;
   const type=typeof e.type==='string'&&['OAuthException','GraphMethodException','FacebookApiException','APIException'].includes(e.type)?e.type:null;
-  return {httpStatus:n(status),code:n(e.code),subcode:n(e.error_subcode),type,hints,hasDetails:message.length>0};
+  return {httpStatus:n(status),code:n(e.code),subcode:n(e.error_subcode),type,hints,hasDetails:message.length>0,reasonTemplate};
 }
 async function sendTestReply(candidate,config,accessToken,secret) {
   const digest=createHmac('sha256',secret).update('reply:').update(candidate.id).digest('hex');
