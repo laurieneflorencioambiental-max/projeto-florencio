@@ -24,3 +24,5 @@ export function validateTestMembers(value:unknown):TestMember[];
 export function memberMayAccess(item:{assigneeUid:string|null;sector:Sector},member:TestMember|null):boolean;
 export function chooseAvailableMember(members:TestMember[],sector:Sector,previous?:string):TestMember|null;
 export function readTestMembers(project:string,token:string,request?:typeof fetch):Promise<{members:TestMember[];revision:number;updateTime:string|null}>;
+
+export function pendingTeamNotice(items:{id:string;createdAt:string;status:string}[],previousKeys:Set<string>):{keys:Set<string>;count:number;hasNew:boolean};

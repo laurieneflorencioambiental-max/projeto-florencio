@@ -372,3 +372,9 @@ export async function readTestMembers(project,token,request=fetch){
   if(fields?.environment?.stringValue!=='test'||typeof doc.updateTime!=='string'||!Number.isSafeInteger(revision)||revision<1)throw Error('MEMBERS_UNAVAILABLE');
   return {members:validateTestMembers(JSON.parse(fields.membersJson.stringValue)),revision,updateTime:doc.updateTime};
 }
+
+/** Derive notice from the server-authorized queue, not a global list. */
+export function pendingTeamNotice(items,previousKeys){
+  const keys=new Set(items.filter(item=>item.status==='pendente').map(item=>item.id+':'+item.createdAt));
+  return {keys,count:keys.size,hasNew:[...keys].some(key=>!previousKeys.has(key))};
+}

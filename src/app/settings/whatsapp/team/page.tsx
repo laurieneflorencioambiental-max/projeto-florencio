@@ -4,7 +4,7 @@ import Link from 'next/link';
 import {useAuth,useUser} from '@/firebase';
 import {signInWithEmailAndPassword,signOut} from 'firebase/auth';
 import type {TestHandoff} from '@/lib/whatsapp/storage.server';
-import type {Sector,TestMember,TeamAvailability} from '../../../../../webhook-receiver/lib/training.mjs';
+import {pendingTeamNotice,type Sector,type TestMember,type TeamAvailability} from '../../../../../webhook-receiver/lib/training.mjs';
 
 const labels:Record<Sector,string>={agendamento:'Agendamento',documentos:'Documentação',comercial:'Comercial',financeiro:'Financeiro',area_tecnica:'Área técnica',central_relacionamento:'Central de relacionamento'};
 const avail:Record<TeamAvailability,string>={available:'Disponível',busy:'Ocupado',unavailable:'Indisponível'};
@@ -21,7 +21,7 @@ export default function TeamTestPage(){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[notice,setNotice]=useState('');
   const [uid,setUid]=useState(''),[label,setLabel]=useState('Teste 01'),[selected,setSelected]=useState<Sector[]>([]);
   const [filter,setFilter]=useState<'all'|Sector>('all');
-  const initialized=useRef(false),pending=useRef(new Set<string>());
+  const pending=useRef(new Set<string>());
   async function api(method='GET',body?:unknown,signal?:AbortSignal){
     if(!user)throw Error('unauthorized');
     const response=await fetch('/api/whatsapp/team',{method,headers:{Authorization:'Bearer '+await user.getIdToken(),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
@@ -32,13 +32,13 @@ export default function TeamTestPage(){
     setView(data);
     if(data.role==='manager'&&data.team&&!dirty)setDraft(data.team);
     if(data.role!=='manager'){setDraft(null);setDirty(false);}
-    const keys=new Set(data.items.filter(i=>i.status==='pendente').map(i=>i.id+':'+i.createdAt));
-    if([...keys].some(key=>!pending.current.has(key)))setNotice(data.role==='member'?'Novo atendimento atribuído a você.':'Novo atendimento aguardando a equipe.');
+    const {keys,hasNew}=pendingTeamNotice(data.items,pending.current);
+    if(hasNew)setNotice(data.role==='member'?'Novo atendimento atribuído a você.':'Novo atendimento aguardando a equipe.');
     if(!keys.size)setNotice('');
-    pending.current=keys;initialized.current=true;
+    pending.current=keys;
   }
   useEffect(()=>{
-    setView(null);setDraft(null);setDirty(false);setNotice('');setMessage('');pending.current=new Set();initialized.current=false;
+    setView(null);setDraft(null);setDirty(false);setNotice('');setMessage('');pending.current=new Set();
     if(!user)return;const controller=new AbortController();refresh(controller.signal).catch(()=>{if(!controller.signal.aborted)setMessage('Não foi possível verificar o acesso de testes.');});return ()=>controller.abort();
   },[user]);
   useEffect(()=>{
