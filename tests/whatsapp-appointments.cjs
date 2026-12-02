@@ -11,7 +11,7 @@ function load(name) {
   const out=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
   assert.equal(out.diagnostics.length,0);
   const m={exports:{}};
-  new Function('require','module','exports',out.outputText)(id=>id==='server-only'?{}:id.startsWith('./')?load(id.slice(2)):require(id),m,m.exports);
+  new Function('require','module','exports',out.outputText)(id=>id==='server-only'?{}:id.startsWith('./')?load(id.slice(2)):require(id.startsWith('../../../webhook-receiver/')?path.resolve(__dirname,'../webhook-receiver',id.split('/webhook-receiver/')[1]):id),m,m.exports);
   return cache[name]=m.exports;
 }
 (async()=>{

@@ -13,7 +13,7 @@ function load(name) {
   });
   assert.equal(out.diagnostics.length, 0);
   const module = { exports: {} };
-  const localRequire = id => id === 'server-only' ? {} : id.startsWith('./') ? load(id.slice(2)) : require(id);
+  const localRequire = id => id === 'server-only' ? {} : id.startsWith('./') ? load(id.slice(2)) : require(id.startsWith('../../../webhook-receiver/')?path.resolve(__dirname,'../webhook-receiver',id.split('/webhook-receiver/')[1]):id);
   new Function('require', 'module', 'exports', out.outputText)(localRequire, module, module.exports);
   return cache[name] = module.exports;
 }
