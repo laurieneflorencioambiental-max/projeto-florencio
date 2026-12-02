@@ -310,3 +310,32 @@ function simulateKnowledge(text,knowledge,state='new') {
   return {...selected,nextState:effective.address?'address_answered':state};
 }
 export {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,SECTORS,DEFAULT_SYSTEM_REPLIES,DEFAULT_SYSTEM_SECTORS,systemSector,normalize,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,simulateKnowledge};
+
+/** Test roster only. IDs are fictitious slots, not CRM users or permissions. */
+export function defaultTestRoster(){
+  return Object.fromEntries(SECTORS.map(sector=>[sector,['Teste 01','Teste 02']]));
+}
+export function validateTestRoster(value){
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==SECTORS.length) throw Error('ROSTER_INVALID');
+  const result={};
+  for(const sector of SECTORS){
+    const names=value[sector];
+    if(!Array.isArray(names)||names.length>8||names.some(name=>typeof name!=='string'||!/^Teste [0-9]{2}$/.test(name))||new Set(names).size!==names.length)throw Error('ROSTER_INVALID');
+    result[sector]=[...names];
+  }
+  return result;
+}
+export function chooseTestAttendant(roster,sector,previous){
+  const names=validateTestRoster(roster)[sector]??[];
+  if(!names.length)return null;
+  return names[(names.indexOf(previous)+1)%names.length];
+}
+export async function readTestRoster(project,token,request=fetch){
+  const url='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-team/roster';
+  const response=await request(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(response.status===404)return {roster:defaultTestRoster(),revision:0,updateTime:null};
+  if(!response.ok)throw Error('ROSTER_UNAVAILABLE');
+  const doc=await response.json(),fields=doc.fields,revision=Number(fields?.revision?.integerValue);
+  if(fields?.environment?.stringValue!=='test'||typeof doc.updateTime!=='string'||!Number.isSafeInteger(revision)||revision<1)throw Error('ROSTER_UNAVAILABLE');
+  return {roster:validateTestRoster(JSON.parse(fields.rosterJson.stringValue)),revision,updateTime:doc.updateTime};
+}

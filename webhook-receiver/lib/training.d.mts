@@ -10,3 +10,9 @@ export function systemSector(knowledge:Knowledge,key:keyof SystemReplies):Sector
 export function defaultKnowledge():Knowledge;
 export function validateKnowledge(value:unknown):Knowledge;
 export function simulateKnowledge(text:string,knowledge:Knowledge,state?:ConversationState):Simulation;
+
+export type TestRoster=Record<Sector,string[]>;
+export function defaultTestRoster():TestRoster;
+export function validateTestRoster(value:unknown):TestRoster;
+export function chooseTestAttendant(roster:TestRoster,sector:Sector,previous?:string):string|null;
+export function readTestRoster(project:string,token:string,request?:typeof fetch):Promise<{roster:TestRoster;revision:number;updateTime:string|null}>;

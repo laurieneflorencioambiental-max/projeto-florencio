@@ -1,5 +1,6 @@
 import 'server-only';
 import { createSign } from 'node:crypto';
+import {readTestRoster,validateTestRoster,type TestRoster} from '../../../webhook-receiver/lib/training.mjs';
 import { sealBusinessToken } from './token-vault.server';
 import { parseAppointmentInput, parseAppointmentStatus, type Appointment, type AppointmentInput, type AppointmentStatus } from './appointment-intake';
 
@@ -172,7 +173,7 @@ export async function updateTestAppointmentStatus(id:string,status:AppointmentSt
 
 export type TestHandoffStatus = 'pendente'|'em_atendimento'|'resolvido';
 export type TestHandoff = {
-  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule';sector:'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';createdAt:string;updatedAt:string;
+  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule';sector:'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';createdAt:string;updatedAt:string;assignee:string|null;
 };
 const handoffIdPattern=/^[a-f0-9]{64}$/;
 function handoffUrl(project:string) {
@@ -188,7 +189,7 @@ function mapHandoff(doc:unknown):TestHandoff|null {
   const reason=f.reason?.stringValue;
   if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested','unmatched_rule'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
   return {id,status:status as TestHandoffStatus,reason:reason as TestHandoff['reason'],sector:f.sector?.stringValue as TestHandoff['sector'],
-    createdAt:f.createdAt?.timestampValue??'',updatedAt:f.updatedAt?.timestampValue??''};
+    createdAt:f.createdAt?.timestampValue??'',updatedAt:f.updatedAt?.timestampValue??'',assignee:/^Teste [0-9]{2}$/.test(f.assignee?.stringValue??'')?f.assignee!.stringValue!:null};
 }
 export async function listTestHandoffs(request:typeof fetch=fetch):Promise<TestHandoff[]> {
   const cfg=config(),token=await accessToken(request,cfg);const url=handoffUrl(cfg.project);
@@ -219,4 +220,23 @@ export async function updateTestHandoffStatus(id:string,status:'em_atendimento'|
 // Shared server-only connection for isolated WhatsApp test collections.
 export async function getTestStorageContext(request:typeof fetch=fetch):Promise<{project:string;token:string}>{
   const cfg=config();return {project:cfg.project,token:await accessToken(request,cfg)};
+}
+
+export async function getTestRoster(request:typeof fetch=fetch):Promise<{roster:TestRoster;revision:number}>{
+  const {project,token}=await getTestStorageContext(request);
+  const {roster,revision}=await readTestRoster(project,token,request);
+  return {roster,revision};
+}
+export async function saveTestRoster(input:unknown,expectedRevision:number,request:typeof fetch=fetch){
+  const roster=validateTestRoster(input),{project,token}=await getTestStorageContext(request);
+  const current=await readTestRoster(project,token,request);
+  if(current.revision!==expectedRevision)throw Error('ROSTER_CONFLICT');
+  const url=new URL('https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-team'+(current.updateTime?'/roster':''));
+  const revision=current.revision+1,fields={environment:{stringValue:'test'},revision:{integerValue:String(revision)},rosterJson:{stringValue:JSON.stringify(roster)}};
+  if(current.updateTime){url.searchParams.set('currentDocument.updateTime',current.updateTime);for(const name of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',name);}
+  else url.searchParams.set('documentId','roster');
+  const response=await request(url,{method:current.updateTime?'PATCH':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  if([409,412].includes(response.status))throw Error('ROSTER_CONFLICT');
+  if(!response.ok)throw Error('ROSTER_UNAVAILABLE');
+  return {roster,revision};
 }

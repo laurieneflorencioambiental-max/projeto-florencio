@@ -2,7 +2,7 @@
 // Deploy only this directory as a separate public service, never the CRM.
 // Configuration is server-only. No message bodies, contacts or secrets are retained.
 import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
-import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,SECTORS} from '../lib/training.mjs';
+import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,SECTORS,readTestRoster,chooseTestAttendant} from '../lib/training.mjs';
 
 const project = 'studio-4254367347-1a796';
 const account = 'crm-whatsapp@studio-4254367347-1a796.iam.gserviceaccount.com';
@@ -102,8 +102,19 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     if(!escalate && !intent.address) return candidate.body;
     if(!escalate && withinAddressWindow && f.lastEventDigest?.stringValue===event) return candidate.body;
     const now=new Date().toISOString();
+    const sector=(intent.resistance&&!intent.address&&!intent.human&&!intent.review&&withinAddressWindow&&SECTORS.includes(f.sector?.stringValue))?f.sector.stringValue:candidate.sector;
+    // Keep one independent rotation cursor per sector on the test-recipient state.
+    const cursors={};
+    for(const s of SECTORS){const v=f.rotation?.mapValue?.fields?.[s]?.stringValue;if(/^Teste [0-9]{2}$/.test(v??''))cursors[s]=v;}
+    let assignee=null;
+    if(escalate){
+      try{const {roster}=await readTestRoster(project,accessToken);assignee=chooseTestAttendant(roster,sector,cursors[sector]);if(assignee)cursors[sector]=assignee;}
+      catch{console.warn('[WhatsApp test] roster unavailable; manual assignment required');}
+    }
     const fields={
-      environment:{stringValue:'test'},sector:{stringValue:(intent.resistance&&!intent.address&&!intent.human&&!intent.review&&withinAddressWindow&&SECTORS.includes(f.sector?.stringValue))?f.sector.stringValue:candidate.sector},
+      environment:{stringValue:'test'},sector:{stringValue:sector},
+      assignee:assignee?{stringValue:assignee}:{nullValue:null},
+      rotation:{mapValue:{fields:Object.fromEntries(Object.entries(cursors).map(([s,v])=>[s,{stringValue:v}]))}},
       status:{stringValue:escalate?'pendente':'endereco_informado'},
       reason:{stringValue:escalate?(intent.human?'human_requested':intent.review?'unmatched_rule':'address_insistence'):'address_info'},
       lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},

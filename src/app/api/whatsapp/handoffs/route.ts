@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireWhatsAppAdministrator } from '@/lib/whatsapp/admin.server';
-import { listTestHandoffs, updateTestHandoffStatus } from '@/lib/whatsapp/storage.server';
+import { listTestHandoffs, updateTestHandoffStatus, getTestRoster, saveTestRoster } from '@/lib/whatsapp/storage.server';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -22,7 +22,7 @@ async function guard(req:NextRequest,mutating:boolean) {
 }
 export async function GET(req:NextRequest) {
   const blocked=await guard(req,false);if(blocked)return blocked;
-  try{return reply(200,{items:await listTestHandoffs()});}catch{return reply(503,{status:'unavailable'});}
+  try{return reply(200,{items:await listTestHandoffs(),team:await getTestRoster().catch(()=>null)});}catch{return reply(503,{status:'unavailable'});}
 }
 export async function PATCH(req:NextRequest) {
   const blocked=await guard(req,true);if(blocked)return blocked;
@@ -41,5 +41,19 @@ export async function PATCH(req:NextRequest) {
     if(reason==='HANDOFF_NOT_FOUND')return reply(404,{status:'not_found'});
     if(reason==='HANDOFF_CONFLICT')return reply(409,{status:'conflict'});
     return reply(503,{status:'unavailable'});
+  }
+}
+
+export async function PUT(req:NextRequest) {
+  const blocked=await guard(req,true);if(blocked)return blocked;
+  try{
+    if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(400,{status:'invalid_input'});
+    const raw=await req.text();if(raw.length>4096)return reply(400,{status:'invalid_input'});
+    const body=JSON.parse(raw);
+    if(!body||Object.keys(body).some(k=>!['roster','revision'].includes(k))||!Number.isSafeInteger(body.revision)||body.revision<0)return reply(400,{status:'invalid_input'});
+    return reply(200,{team:await saveTestRoster(body.roster,body.revision)});
+  }catch(e){
+    const reason=e instanceof Error?e.message:'';
+    return reason==='ROSTER_CONFLICT'?reply(409,{status:'conflict'}):reason==='ROSTER_INVALID'||e instanceof SyntaxError?reply(400,{status:'invalid_input'}):reply(503,{status:'unavailable'});
   }
 }
