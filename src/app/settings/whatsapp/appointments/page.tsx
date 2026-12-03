@@ -155,7 +155,7 @@ export default function AppointmentTestPage() {
         {handoffs.length===0?<p className="text-sm text-muted-foreground">Nenhum atendimento humano registrado.</p>:<div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-muted text-muted-foreground"><tr>{['Origem','Setor','Responsável','Motivo','Situação','Ação'].map(h=><th key={h} className="p-3 font-medium">{h}</th>)}</tr></thead><tbody>{handoffs.filter(item=>sectorFilter==='all'||item.sector===sectorFilter).map(item=><tr key={item.id} className="border-t">
           <td className="p-3">WhatsApp de teste</td>
           <td className="p-3">{sectorLabels[item.sector]}</td><td className="p-3">{item.assignee??'Sem responsável'}</td>
-          <td className="p-3">{item.reason==='address_insistence'?'Insistência pelo endereço':item.reason==='unmatched_rule'?'Sem regra segura ou conflito':'Solicitou atendente humano'}</td>
+          <td className="p-3">{item.reason==='manual_reply'?'Resposta manual no WhatsApp':item.reason==='address_insistence'?'Insistência pelo endereço':item.reason==='unmatched_rule'?'Sem regra segura ou conflito':'Solicitou atendente humano'}</td>
           <td className="p-3">{statusLabels[item.status]}</td>
           <td className="p-3">{item.status==='pendente'?<button className={button} disabled={busy} onClick={()=>void changeHandoff(item.id,'em_atendimento')}>Assumir</button>:item.status==='em_atendimento'?<button className={button} disabled={busy} onClick={()=>void changeHandoff(item.id,'resolvido')}>Encerrar</button>:<span className="text-muted-foreground">Concluído</span>}</td>
         </tr>)}</tbody></table></div>}

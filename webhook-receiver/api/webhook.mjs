@@ -139,6 +139,56 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
   throw new Error('handoff_conflict');
 }
 
+// Coexistence echoes are outgoing app/linked-device messages, not Cloud API delivery statuses.
+function manualEchoCandidate(echo,config,now=Date.now()){
+  if(!config || echo?.from!=='15551532839' || echo.to!==config.recipient ||
+     typeof echo.id!=='string' || !/^wamid\.[A-Za-z0-9_+=/-]{1,300}$/.test(echo.id) ||
+     typeof echo.timestamp!=='string' || !/^\d{10}$/.test(echo.timestamp) ||
+     !['text','image','video','audio','document','sticker','location','contacts','reaction'].includes(echo.type))return null;
+  const sentAt=Number(echo.timestamp)*1000;
+  if(sentAt>now+60000 || now-sentAt>=24*60*60*1000)return null;
+  return {id:echo.id,sentAt};
+}
+async function pauseFromManualEcho(candidate,config,accessToken,secret){
+  const key=createHmac('sha256',secret).update('human-handoff:').update(config.recipient).digest('hex');
+  const event=createHmac('sha256',secret).update('manual-echo:').update(candidate.id).digest('hex');
+  const collection='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs';
+  const docUrl=collection+'/'+key;
+  const auth={authorization:'Bearer '+accessToken,'content-type':'application/json'};
+  for(let attempt=0;attempt<3;attempt++){
+    const response=await fetch(docUrl,{headers:auth,redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!response.ok&&response.status!==404)throw Error('manual_echo_read_failed');
+    const doc=response.ok?await response.json():null;
+    const f=doc?.fields??{}, status=f.status?.stringValue;
+    if(doc&&(f.environment?.stringValue!=='test'||!['endereco_informado','pendente','em_atendimento','resolvido'].includes(status)||typeof doc.updateTime!=='string'))throw Error('handoff_invalid');
+    const last=Date.parse(f.lastManualAt?.timestampValue??'');
+    const resolvedAt=status==='resolvido'?Date.parse(f.updatedAt?.timestampValue??''):NaN;
+    // A retried or delayed echo must not reopen a closed conversation.
+    if(f.lastManualDigest?.stringValue===event||(Number.isFinite(last)&&candidate.sentAt<last)||
+       (Number.isFinite(resolvedAt)&&candidate.sentAt<=resolvedAt))return false;
+    const active=status==='pendente'||status==='em_atendimento';
+    const now=new Date().toISOString();
+    const fields={
+      environment:{stringValue:'test'},status:{stringValue:'em_atendimento'},
+      reason:{stringValue:'manual_reply'},
+      sector:{stringValue:(active||status==='endereco_informado')&&SECTORS.includes(f.sector?.stringValue)?f.sector.stringValue:'central_relacionamento'},
+      assignee:active?(f.assignee??{nullValue:null}):{nullValue:null},
+      assigneeUid:active?(f.assigneeUid??{nullValue:null}):{nullValue:null},
+      lastManualDigest:{stringValue:event},lastManualAt:{timestampValue:new Date(candidate.sentAt).toISOString()},
+      createdAt:active?(f.createdAt??{timestampValue:now}):{timestampValue:now},
+      updatedAt:{timestampValue:now}
+    };
+    const url=new URL(doc?docUrl:collection);
+    if(doc){url.searchParams.set('currentDocument.updateTime',doc.updateTime);for(const field of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',field);}
+    else url.searchParams.set('documentId',key);
+    const write=await fetch(url,{method:doc?'PATCH':'POST',headers:auth,body:JSON.stringify({fields}),redirect:'error',signal:AbortSignal.timeout(8000)});
+    if([409,412].includes(write.status))continue;
+    if(!write.ok)throw Error('manual_echo_write_failed');
+    console.info('[WhatsApp test] manual app reply paused bot');return true;
+  }
+  throw Error('manual_echo_conflict');
+}
+
 // Only fixed diagnostic labels and bounded numeric metadata are logged. Never log Meta's raw error message, request, or credential.
 function metaSendDiagnostic(result,status) {
   const e=result?.error??{};
@@ -319,12 +369,16 @@ async function handler(request) {
   try { payload = JSON.parse(raw.toString('utf8')); } catch { return reply(400,'invalid_request'); }
   if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) return reply(400,'invalid_request');
   let messages=0,statuses=0;
-  const testChanges=[];
+  const testChanges=[],manualEchoes=[];
   for(const entry of payload.entry){
     if(entry?.id!==testWaba||!Array.isArray(entry.changes))continue;
-    for(const change of entry.changes)if(change?.field==='messages'&&change.value?.metadata?.phone_number_id===testPhone)testChanges.push(change);
+    for(const change of entry.changes){
+      if(change?.value?.metadata?.phone_number_id!==testPhone)continue;
+      if(change.field==='messages')testChanges.push(change);
+      if(change.field==='smb_message_echoes'&&Array.isArray(change.value.message_echoes))manualEchoes.push(...change.value.message_echoes);
+    }
   }
-  if(!testChanges.some(change=>(Array.isArray(change.value.messages)&&change.value.messages.length)||(Array.isArray(change.value.statuses)&&change.value.statuses.length)))return reply(200,'ignored');
+  if(!manualEchoes.length&&!testChanges.some(change=>(Array.isArray(change.value.messages)&&change.value.messages.length)||(Array.isArray(change.value.statuses)&&change.value.statuses.length)))return reply(200,'ignored');
   let accessToken,knowledge;
   try{accessToken=await getFirestoreToken();knowledge=testChanges.some(c=>Array.isArray(c.value.messages)&&c.value.messages.length)?await loadTestKnowledge(accessToken):defaultKnowledge();}
   catch{console.error('[WhatsApp test] receipt storage failed');return reply(503,'retry');}
@@ -332,6 +386,10 @@ async function handler(request) {
   const appointments=[];
   const replies=[];
   const outbound=replyConfig();
+  // Process manual app replies before inbound replies in a mixed batch.
+  try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate)await pauseFromManualEcho(candidate,outbound,accessToken,secret);}}
+  catch{console.warn('[WhatsApp test] manual echo persistence failed');return reply(503,'retry');}
+  if(manualEchoes.length&&!testChanges.length)return reply(200,'ok');
   const intakeCounts=Object.create(null);
   const countIntake = key => {intakeCounts[key]=(intakeCounts[key]??0)+1;};
   for (const change of testChanges) {
@@ -388,5 +446,5 @@ async function handler(request) {
   catch { console.warn('[WhatsApp test] N8N metadata delivery not confirmed'); }
   return reply(200,'ok');
 }
-export {analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
+export {manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
 export default {fetch:handler};

@@ -173,7 +173,7 @@ export async function updateTestAppointmentStatus(id:string,status:AppointmentSt
 
 export type TestHandoffStatus = 'pendente'|'em_atendimento'|'resolvido';
 export type TestHandoff = {
-  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule';sector:'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';createdAt:string;updatedAt:string;assignee:string|null;assigneeUid:string|null;
+  id:string;status:TestHandoffStatus;reason:'address_insistence'|'human_requested'|'unmatched_rule'|'manual_reply';sector:'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';createdAt:string;updatedAt:string;assignee:string|null;assigneeUid:string|null;
 };
 const handoffIdPattern=/^[a-f0-9]{64}$/;
 function handoffUrl(project:string) {
@@ -187,7 +187,7 @@ function mapHandoff(doc:unknown):TestHandoff|null {
   const status=f.status?.stringValue;
   if(status==='endereco_informado') return null;
   const reason=f.reason?.stringValue;
-  if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested','unmatched_rule'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
+  if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested','unmatched_rule','manual_reply'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
   return {id,status:status as TestHandoffStatus,reason:reason as TestHandoff['reason'],sector:f.sector?.stringValue as TestHandoff['sector'],
     createdAt:f.createdAt?.timestampValue??'',updatedAt:f.updatedAt?.timestampValue??'',assignee:/^Teste [0-9]{2}$/.test(f.assignee?.stringValue??'')?f.assignee!.stringValue!:null,assigneeUid:/^[A-Za-z0-9_-]{1,128}$/.test(f.assigneeUid?.stringValue??'')?f.assigneeUid!.stringValue!:null};
 }

@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {manualEchoCandidate,pauseFromManualEcho,routeTestReply} from '../api/webhook.mjs';
+const now=Date.now(),config={recipient:'5521999999999'};
+const raw={from:'15551532839',to:config.recipient,id:'wamid.manual1',timestamp:String(Math.floor(now/1000)),type:'text',text:{body:'fictional test reply'}};
+const candidate=manualEchoCandidate(raw,config,now);
+const sv=stringValue=>({stringValue});
+test('strict test recipient, valid new echo, no message content retained',()=>{
+ assert.deepEqual(candidate,{id:raw.id,sentAt:Number(raw.timestamp)*1000});
+ assert.equal(manualEchoCandidate({...raw,to:'5521888888888'},config,now),null);
+ assert.equal(manualEchoCandidate({...raw,from:'15550000000'},config,now),null);
+ assert.equal(manualEchoCandidate({...raw,type:'revoke'},config,now),null);
+ assert.equal(manualEchoCandidate({...raw,timestamp:String(Math.floor((now-86400001)/1000))},config,now),null);
+ assert.equal(manualEchoCandidate(raw,null,now),null);
+});
+test('manual echo pauses, preserves ownership, suppresses bot, deduplicates and does not reopen after close',async()=>{
+ const original=global.fetch;
+ let state={fields:{environment:sv('test'),status:sv('pendente'),sector:sv('agendamento'),reason:sv('address_insistence'),assignee:sv('Teste 02'),assigneeUid:sv('fake2'),createdAt:{timestampValue:new Date(now-10000).toISOString()},updatedAt:{timestampValue:new Date(now-10000).toISOString()}},updateTime:'mock-v1'},writes=0;
+ global.fetch=async(url,opts={})=>{
+   assert(String(url).includes('/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs'));
+   if(opts.method==='PATCH'){assert.equal(new URL(url).searchParams.get('currentDocument.updateTime'),state.updateTime);state={fields:{...state.fields,...JSON.parse(opts.body).fields},updateTime:'mock-v'+(++writes+1)};return Response.json(state);}
+   return Response.json(state);
+ };
+ try{
+  assert.equal(await pauseFromManualEcho(candidate,config,'mock','secret'),true);
+  assert.equal(state.fields.status.stringValue,'em_atendimento');
+  assert.equal(state.fields.reason.stringValue,'manual_reply');
+  assert.equal(state.fields.assigneeUid.stringValue,'fake2');
+  assert(!JSON.stringify(state).includes('fictional test reply'));
+  assert.equal(await routeTestReply({id:'wamid.inbound',body:'form',sector:'agendamento',intent:{}},config,'mock','secret',{handoffReply:'human'}),null);
+  assert.equal(await pauseFromManualEcho(candidate,config,'mock','secret'),false);
+  assert.equal(writes,1);
+  state.fields.status=sv('resolvido');state.fields.updatedAt={timestampValue:new Date(now+1000).toISOString()};
+  assert.equal(await pauseFromManualEcho({...candidate,id:'wamid.delayed'},config,'mock','secret'),false);
+  assert.equal(await routeTestReply({id:'wamid.inbound2',body:'form',sector:'agendamento',intent:{}},config,'mock','secret',{handoffReply:'human'}),'form');
+ }finally{global.fetch=original;}
+});
+test('fresh manual echo without existing handoff creates unassigned active conversation',async()=>{
+ const original=global.fetch;let state=null;
+ global.fetch=async(url,opts={})=>{if(opts.method==='POST'){state=JSON.parse(opts.body);return Response.json(state);}return new Response(null,{status:404});};
+ try{assert.equal(await pauseFromManualEcho(candidate,config,'mock','secret'),true);assert.equal(state.fields.status.stringValue,'em_atendimento');assert.equal(state.fields.assigneeUid.nullValue,null);assert.equal(state.fields.sector.stringValue,'central_relacionamento');}finally{global.fetch=original;}
+});
+
+test('signed test echo reaches pause handler; foreign assets and delivery statuses do not trigger pause',async()=>{
+ const original=global.fetch, env={...process.env};
+ const {createHmac,generateKeyPairSync}=await import('node:crypto');
+ const {default:receiver}=await import('../api/webhook.mjs');
+ Object.assign(process.env,{WHATSAPP_WEBHOOK_TEST_ENABLED:'true',WHATSAPP_WEBHOOK_VERIFY_TOKEN:'fake',META_APP_SECRET:'fixture-secret',WHATSAPP_FIRESTORE_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'}),WHATSAPP_TEST_REPLY_ENABLED:'true',WHATSAPP_TEST_ACCESS_TOKEN:'fixture',WHATSAPP_TEST_RECIPIENT_DIGITS:config.recipient,WHATSAPP_TEST_GRAPH_VERSION:'v25.0'});
+ let writes=0, calls=0;
+ global.fetch=async(url,opts={})=>{
+   calls++;const u=new URL(url);
+   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fake'});
+   assert.equal(u.hostname,'firestore.googleapis.com');
+   if(opts.method==='POST'){writes++;const fields=JSON.parse(opts.body).fields;assert.equal(fields.status.stringValue,'em_atendimento');assert.equal(fields.reason.stringValue,'manual_reply');return Response.json({});}
+   return new Response(null,{status:404});
+ };
+ const make=(id='1177893114843156',phone='1432881259912328',field='smb_message_echoes')=>({object:'whatsapp_business_account',entry:[{id,changes:[{field,value:{metadata:{phone_number_id:phone},message_echoes:[raw]}}]}]});
+ const send=async(body,valid=true)=>{const data=JSON.stringify(body);const sig=valid?createHmac('sha256','fixture-secret').update(data).digest('hex'):'0'.repeat(64);return receiver.fetch(new Request('https://test.invalid/api/webhook',{method:'POST',headers:{'x-hub-signature-256':'sha256='+sig},body:data}));};
+ try{
+  assert.equal((await send(make(),false)).status,403);assert.equal(calls,0);
+  assert.equal(await (await send(make('wrong'))).text(),'ignored');assert.equal(calls,0);
+  assert.equal(await (await send(make(undefined,'wrong'))).text(),'ignored');assert.equal(calls,0);
+  assert.equal(await (await send(make(undefined,undefined,'messages'))).text(),'ignored');assert.equal(calls,0);
+  assert.equal((await send(make())).status,200);assert.equal(writes,1);
+ }finally{global.fetch=original;for(const key of Object.keys(process.env))if(!(key in env))delete process.env[key];Object.assign(process.env,env);}
+});
