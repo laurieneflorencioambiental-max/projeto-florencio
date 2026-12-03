@@ -44,6 +44,7 @@ global.fetch=async(url,opts={})=>{
     if(method==='PATCH'){assert.equal(u.searchParams.get('currentDocument.updateTime'),updateTime);const fields=JSON.parse(opts.body).fields;members=JSON.parse(fields.membersJson.stringValue);rev=Number(fields.revision.integerValue);version++;}
     return Response.json({updateTime,fields:{environment:str('test'),revision:{integerValue:String(rev)},membersJson:str(JSON.stringify(members))}});
   }
+  if(u.pathname.endsWith('/whatsapp-test-inbox'))return Response.json({documents:[{name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-inbox/'+'d'.repeat(64),fields:{environment:str('test'),conversation:str('test-recipient'),direction:str('incoming'),status:str('received'),body:str('Histórico fictício'),createdAt:{timestampValue:stamp}}}]});
   if(u.pathname.endsWith('/whatsapp-test-human-handoffs'))return Response.json({documents:[...records.values()]});
   const id=u.pathname.split('/').pop(),doc=records.get(id);if(!doc)return new Response(null,{status:404});
   if(method==='PATCH'){assert.equal(u.searchParams.get('currentDocument.updateTime'),doc.updateTime);doc.fields={...doc.fields,...JSON.parse(opts.body).fields};}
@@ -75,6 +76,28 @@ async function main(){
  assert.equal((await patch(appointments,{action:'availability',availability:'unavailable'})).status,200);assert.equal(shared.chooseAvailableMember(members,'agendamento'),null);
  assert.equal((await patch(finance,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);assert.equal((await patch(finance,{action:'handoff',id:id1,status:'resolvido'})).status,200);
  assert.equal(shared.pendingTeamNotice((await get(finance)).items,nr1.keys).count,0);assert.equal(shared.pendingTeamNotice((await get(appointments)).items,nr2.keys).count,1);
+ // Transfer fixture: only the single open test conversation remains.
+ records.clear();records.set(id1,handoff(id1,'financeiro',finance,'Teste 01'));
+ records.get(id1).fields.status=str('em_atendimento');
+ const inbox=load('src/app/api/whatsapp/inbox/route');
+ const transferReq=(user,body,requestOrigin=origin)=>new Request(origin+'/api/whatsapp/inbox',{method:'PATCH',headers:{Authorization:'Bearer '+user,Origin:requestOrigin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const inboxGet=user=>inbox.GET(new Request(origin+'/api/whatsapp/inbox',{headers:{Authorization:'Bearer '+user}}));
+ const move={id:id1,sector:'agendamento',targetUid:appointments,expectedUpdatedAt:stamp};
+ assert.equal((await inbox.PATCH(transferReq(finance,move))).status,409); // unavailable
+ assert.equal((await patch(appointments,{action:'availability',availability:'available'})).status,200);
+ assert.equal((await inbox.PATCH(transferReq(unlinked,move))).status,403);
+ assert.equal((await inbox.PATCH(transferReq(appointments,move))).status,403);
+ assert.equal((await inbox.PATCH(transferReq(finance,move,'https://wrong.example.test'))).status,403);
+ const before=await (await inboxGet(finance)).json();assert.equal(before.messages.length,1);assert.equal(before.transfer.targets.length,2);
+ const result=await inbox.PATCH(transferReq(finance,move));assert.equal(result.status,200);const moved=(await result.json()).item;
+ assert.equal(moved.status,'pendente');assert.equal(moved.sector,'agendamento');assert.equal(moved.assigneeUid,appointments);assert.equal(moved.createdAt,stamp);
+ assert.equal((await inboxGet(finance)).status,403);
+ const dest=await (await inboxGet(appointments)).json();assert.equal(dest.messages[0].body,'Histórico fictício');assert.equal(dest.transfer.assignee,'Teste 02');
+ assert(shared.pendingTeamNotice((await get(appointments)).items,new Set()).hasNew);
+ assert.equal((await inbox.PATCH(transferReq(manager,move))).status,409); // stale revision
+ assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);
+ assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'resolvido'})).status,200);
+ assert.equal((await inboxGet(appointments)).status,403);
  console.log('[WhatsApp team] PASS: two synthetic users; manager view, sector/ownership isolation, cross-user mutation denied, availability and personal notifications');
 }
 main().catch(e=>{console.error('[WhatsApp team] fixture failed:',e.message);process.exitCode=1;}).finally(()=>{global.fetch=oldFetch});

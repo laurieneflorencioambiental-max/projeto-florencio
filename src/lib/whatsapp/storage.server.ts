@@ -1,6 +1,6 @@
 import 'server-only';
 import { createSign } from 'node:crypto';
-import {readTestRoster,validateTestRoster,memberMayAccess,type TestMember,type TestRoster} from '../../../webhook-receiver/lib/training.mjs';
+import {readTestRoster,readTestMembers,validateTestRoster,memberMayAccess,type TestMember,type TestRoster} from '../../../webhook-receiver/lib/training.mjs';
 import { sealBusinessToken } from './token-vault.server';
 import { parseAppointmentInput, parseAppointmentStatus, type Appointment, type AppointmentInput, type AppointmentStatus } from './appointment-intake';
 
@@ -240,4 +240,32 @@ export async function saveTestRoster(input:unknown,expectedRevision:number,reque
   if([409,412].includes(response.status))throw Error('ROSTER_CONFLICT');
   if(!response.ok)throw Error('ROSTER_UNAVAILABLE');
   return {roster,revision};
+}
+
+/** Transfer the single test handoff without releasing the bot or changing its history boundary. */
+export async function transferTestHandoff(input:{id:string;sector:TestHandoff['sector'];targetUid:string|null;expectedUpdatedAt:string;actorUid:string;manager:boolean},request:typeof fetch=fetch):Promise<TestHandoff>{
+  const sectors=['agendamento','documentos','comercial','financeiro','area_tecnica','central_relacionamento'];
+  if(!handoffIdPattern.test(input.id)||!sectors.includes(input.sector)||!Number.isFinite(Date.parse(input.expectedUpdatedAt))||(input.targetUid!==null&&!/^[A-Za-z0-9_-]{1,128}$/.test(input.targetUid)))throw Error('TRANSFER_INVALID');
+  const {project,token}=await getTestStorageContext(request);
+  const {members}=await readTestMembers(project,token,request);
+  const actor=members.find(m=>m.uid===input.actorUid);
+  const dest=input.targetUid===null?null:members.find(m=>m.uid===input.targetUid);
+  if(input.targetUid!==null&&(!dest||dest.availability!=='available'||!dest.sectors.includes(input.sector)))throw Error('TRANSFER_TARGET_UNAVAILABLE');
+  const url=new URL(handoffUrl(project).href+'/'+input.id),headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  const response=await request(url,{headers,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(response.status===404)throw Error('TRANSFER_CONFLICT');
+  if(!response.ok)throw Error('TRANSFER_UNAVAILABLE');
+  const doc=await response.json(),item=mapHandoff(doc);
+  if(!item||item.status==='resolvido'||typeof doc.updateTime!=='string')throw Error('TRANSFER_CONFLICT');
+  if(!input.manager&&(!actor||!memberMayAccess(item,actor)))throw Error('FORBIDDEN');
+  if(item.updatedAt!==input.expectedUpdatedAt)throw Error('TRANSFER_CONFLICT');
+  if(item.sector===input.sector&&item.assigneeUid===input.targetUid)throw Error('TRANSFER_INVALID');
+  const sv=(stringValue:string)=>({stringValue});
+  const now=new Date(Math.max(Date.now(),Date.parse(item.updatedAt)+1)).toISOString();
+  const fields={sector:sv(input.sector),assignee:dest?sv(dest.label):{nullValue:null},assigneeUid:dest?sv(dest.uid):{nullValue:null},status:sv('pendente'),updatedAt:{timestampValue:now},lastTransferAt:{timestampValue:now},previousSector:sv(item.sector),previousAssignee:item.assignee?sv(item.assignee):{nullValue:null}};
+  url.searchParams.set('currentDocument.updateTime',doc.updateTime);for(const name of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',name);
+  const update=await request(url,{method:'PATCH',headers,body:JSON.stringify({fields}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  if([409,412].includes(update.status))throw Error('TRANSFER_CONFLICT');
+  if(!update.ok)throw Error('TRANSFER_UNAVAILABLE');
+  const result=mapHandoff(await update.json());if(!result)throw Error('TRANSFER_UNAVAILABLE');return result;
 }

@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {requireWhatsAppIdentity,requireWhatsAppIsolatedIdentity,isWhatsAppAdministrator} from '@/lib/whatsapp/admin.server';
 import {getTeamMembers} from '@/lib/whatsapp/team-storage.server';
-import {getTestStorageContext,listTestHandoffs} from '@/lib/whatsapp/storage.server';
+import {getTestStorageContext,listTestHandoffs,transferTestHandoff,type TestHandoff} from '@/lib/whatsapp/storage.server';
 import {memberMayAccess} from '../../../../../webhook-receiver/lib/training.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -11,14 +11,14 @@ async function authorize(req:NextRequest,mutating:boolean){
  if(mutating&&(!process.env.WHATSAPP_SIGNUP_ORIGIN||req.headers.get('origin')!==process.env.WHATSAPP_SIGNUP_ORIGIN))throw Error('FORBIDDEN');
  const isolated=req.headers.get('x-whatsapp-test-auth')==='isolated';
  const uid=await (isolated?requireWhatsAppIsolatedIdentity(req.headers.get('authorization')):requireWhatsAppIdentity(req.headers.get('authorization')));
- if(!isolated&&isWhatsAppAdministrator(uid))return {manager:true,uid,since:null};
+ if(!isolated&&isWhatsAppAdministrator(uid))return {manager:true,uid,since:null,active:(await listTestHandoffs()).find(h=>h.status!=='resolvido')??null};
  const team=await getTeamMembers(),member=team.members.find(m=>m.uid===uid);
  const active=(await listTestHandoffs()).find(h=>h.status!=='resolvido'&&memberMayAccess(h,member??null));
  if(!active)throw Error('FORBIDDEN');
  const since=Date.parse(active.createdAt);if(!Number.isFinite(since))throw Error('FORBIDDEN');
- return {manager:false,uid,since};
+ return {manager:false,uid,since,active};
 }
-function fail(e:unknown){return reply(e instanceof Error&&['FORBIDDEN','ADMIN_UNAUTHORIZED'].includes(e.message)?403:503,{status:'unavailable'});}
+function fail(e:unknown){const code=e instanceof Error?e.message:'';if(['FORBIDDEN','ADMIN_UNAUTHORIZED'].includes(code))return reply(403,{status:'forbidden'});if(code==='TRANSFER_INVALID')return reply(400,{status:'invalid'});if(['TRANSFER_CONFLICT','TRANSFER_TARGET_UNAVAILABLE'].includes(code))return reply(409,{status:code==='TRANSFER_TARGET_UNAVAILABLE'?'target_unavailable':'conflict'});return reply(503,{status:'unavailable'});}
 type Field={stringValue?:string;timestampValue?:string};
 type Doc={name?:string;fields?:Record<string,Field>};
 export async function GET(req:NextRequest){
@@ -33,7 +33,8 @@ export async function GET(req:NextRequest){
    if(!/^[a-f0-9]{64}$/.test(id)||f.environment?.stringValue!=='test'||f.conversation?.stringValue!=='test-recipient'||!['incoming','automatic','manual','device'].includes(direction)||!['received','accepted','claimed','rejected','uncertain'].includes(status)||!Number.isFinite(Date.parse(at))||body.length>8000||(auth.since!==null&&Date.parse(at)<auth.since))return [];
    return [{id,at,direction,status,body}];
   });
-  return reply(200,{messages:messages.reverse(),hasMore:typeof data.nextPageToken==='string'&&!!data.nextPageToken});
+  const active=auth.active,available=active?(await getTeamMembers()).members.filter(m=>m.availability==='available').map(m=>({uid:m.uid,label:m.label,sectors:m.sectors})):[];
+  return reply(200,{messages:messages.reverse(),hasMore:typeof data.nextPageToken==='string'&&!!data.nextPageToken,transfer:active?{id:active.id,sector:active.sector,assignee:active.assignee,assigneeUid:active.assigneeUid,updatedAt:active.updatedAt,targets:available}:null});
  }catch(e){return fail(e);}
 }
 export async function POST(req:NextRequest){
@@ -49,5 +50,18 @@ export async function POST(req:NextRequest){
   const result=await response.json();
   if(!['accepted','rejected','uncertain','invalid','forbidden','not_sent','already_claimed','disabled'].includes(result.status))throw Error('BRIDGE');
   return reply(response.status,{status:result.status});
+ }catch(e){return fail(e);}
+}
+
+export async function PATCH(req:NextRequest){
+ try{
+  const auth=await authorize(req,true);
+  if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(400,{status:'invalid'});
+  const raw=await req.text();if(raw.length>4096)return reply(400,{status:'invalid'});
+  let input;try{input=JSON.parse(raw);}catch{return reply(400,{status:'invalid'});}
+  if(!input||typeof input.id!=='string'||typeof input.sector!=='string'||typeof input.expectedUpdatedAt!=='string'||!(input.targetUid===null||typeof input.targetUid==='string')||Object.keys(input).some(k=>!['id','sector','targetUid','expectedUpdatedAt'].includes(k)))return reply(400,{status:'invalid'});
+  if(!auth.active||auth.active.id!==input.id)return reply(409,{status:'conflict'});
+  const item=await transferTestHandoff({id:input.id,sector:input.sector as TestHandoff['sector'],targetUid:input.targetUid,expectedUpdatedAt:input.expectedUpdatedAt,actorUid:auth.uid,manager:auth.manager});
+  return reply(200,{status:'transferred',item});
  }catch(e){return fail(e);}
 }
