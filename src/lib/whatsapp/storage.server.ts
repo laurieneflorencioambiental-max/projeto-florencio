@@ -328,10 +328,37 @@ export function summarizeTestMetrics(closed:MetricDoc[],open:MetricDoc[],hasMore
  const liveWaits=tracked.filter(f=>f.status?.stringValue==='pendente').map(f=>metricDuration(f.updatedAt?.timestampValue,new Date(now).toISOString())).filter((n):n is number=>n!==null);
  return {closed:valid.length,open:active.length,untrackedOpen:active.length-tracked.length,waitAverageSeconds:average(waits),waitSamples:waits.length,resolutionAverageSeconds:average(resolutions),resolutionSamples:resolutions.length,liveWaitSeconds:liveWaits.length?Math.max(...liveWaits):null,transfers,sectorTransfers:Object.entries(routes).filter(([key])=>{const[a,b]=key.split('__');return a!==b;}).reduce((sum,[,n])=>sum+n,0),routes,productivity,sectors,hasMore};
 }
-export async function getTestMetrics(request:typeof fetch=fetch){
+export type MetricsFilter={from?:string;to?:string;sector?:string;attendant?:string;waitMinutes?:number;resolutionMinutes?:number};
+export function managementMetrics(closed:MetricDoc[],open:MetricDoc[],attempts:MetricDoc[],filter:MetricsFilter={},hasMore=false,botHasMore=false,now=Date.now()){
+ const day=(date:string|undefined)=>{const t=Date.parse(date??'');return Number.isFinite(t)?new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(t):'';};
+ const inPeriod=(date:string|undefined)=>{const d=day(date);return !!d&&(!filter.from||d>=filter.from)&&(!filter.to||d<=filter.to);};
+ const inScope=(f:Record<string,MetricField>,closed:boolean)=>(!filter.sector||f[closed?'finalSector':'sector']?.stringValue===filter.sector)&&(!filter.attendant||f[closed?'finalAssignee':'assignee']?.stringValue===filter.attendant);
+ const valid=closed.filter(({fields:f={}})=>f.environment?.stringValue==='test'&&f.version?.integerValue==='1'&&metricSectors.includes(f.finalSector?.stringValue??'')&&inPeriod(f.closedAt?.timestampValue)&&inScope(f,true));
+ const active=open.filter(({fields:f={}})=>f.environment?.stringValue==='test'&&['pendente','em_atendimento'].includes(f.status?.stringValue??'')&&inPeriod(f.createdAt?.timestampValue)&&inScope(f,false));
+ const summary=summarizeTestMetrics(valid,active,hasMore,now);
+ const threshold=(minutes:number|undefined,fallback:number)=>Number.isFinite(minutes)&&minutes!>=1&&minutes!<=10080?minutes!*60:fallback*60;
+ const sla=(values:(number|null)[],limit:number)=>{const known=values.filter((n):n is number=>n!==null),met=known.filter(n=>n<=limit).length;return {targetMinutes:limit/60,met,missed:known.length-met,measured:known.length,percent:known.length?Math.round(100*met/known.length):null};};
+ const waitSla=sla(valid.map(d=>metricSeconds(d.fields?.waitSeconds)),threshold(filter.waitMinutes,15));
+ const resolutionSla=sla(valid.map(d=>metricSeconds(d.fields?.resolutionSeconds)),threshold(filter.resolutionMinutes,60));
+ const timeline:Record<string,{closed:number;automatic:number;handoffs:number}>={};
+ const bucket=(date:string)=>timeline[date]??={closed:0,automatic:0,handoffs:0};
+ for(const {fields:f={}} of valid)bucket(day(f.closedAt?.timestampValue)).closed++;
+ for(const {fields:f={}} of [...valid,...active])if(inPeriod(f.createdAt?.timestampValue))bucket(day(f.createdAt?.timestampValue)).handoffs++;
+ const bot={accepted:0,rejected:0,uncertain:0,claimed:0,hasMore:botHasMore,global:true};
+ for(const {fields:f={}} of attempts){
+  if(f.environment?.stringValue!=='test'||!inPeriod(f.createdAt?.timestampValue))continue;
+  const state=f.state?.stringValue;
+  if(state==='accepted'){bot.accepted++;bucket(day(f.createdAt?.timestampValue)).automatic++;}
+  else if(state==='rejected')bot.rejected++;else if(state==='uncertain')bot.uncertain++;else if(state==='claimed')bot.claimed++;
+ }
+ const attendants=[...new Set([...closed,...open].flatMap(({fields:f={}})=>f.environment?.stringValue==='test'?[f.finalAssignee?.stringValue,f.assignee?.stringValue,...Object.keys(metricMap(f.assumptions,/^Teste [0-9]{2}$/))]:[]).filter((a):a is string=>!!a&&/^Teste [0-9]{2}$/.test(a)))].sort();
+ return {...summary,waitSla,resolutionSla,bot,attendants,timeline:Object.entries(timeline).sort(([a],[b])=>a.localeCompare(b)).map(([date,v])=>({date,...v})),filter};
+}
+export async function getTestMetrics(request:typeof fetch=fetch,filter:MetricsFilter={}){
  const {project,token}=await getTestStorageContext(request);
  const base='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/';
  const load=async(collection:string,sort:string,size:string)=>{const url=new URL(base+collection);url.searchParams.set('pageSize',size);url.searchParams.set('orderBy',sort);const r=await request(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('METRICS_UNAVAILABLE');return r.json();};
- const [closed,open]=await Promise.all([load('whatsapp-test-service-metrics','closedAt desc','100'),load('whatsapp-test-human-handoffs','updatedAt desc','50')]);
- return summarizeTestMetrics(closed.documents??[],open.documents??[],!!closed.nextPageToken||!!open.nextPageToken);
+ const [closed,open,attempts]=await Promise.all([load('whatsapp-test-service-metrics','closedAt desc','100'),load('whatsapp-test-human-handoffs','updatedAt desc','50'),load('whatsapp-test-reply-attempts','createdAt desc','200')]);
+ return managementMetrics(closed.documents??[],open.documents??[],attempts.documents??[],filter,!!closed.nextPageToken||!!open.nextPageToken,!!attempts.nextPageToken);
 }
+

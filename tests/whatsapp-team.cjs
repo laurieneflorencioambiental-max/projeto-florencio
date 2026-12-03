@@ -42,6 +42,7 @@ global.fetch=async(url,opts={})=>{
   assert.equal(u.hostname,'firestore.googleapis.com');
   if(u.pathname.endsWith('/databases/crm-whatsapp/documents:commit')){const writes=JSON.parse(opts.body).writes;assert.equal(writes.length,2);const doc=records.get(writes[0].update.name.split('/').pop());assert.equal(writes[0].currentDocument.updateTime,doc.updateTime);assert.equal(writes[1].currentDocument.exists,false);doc.fields={...doc.fields,...writes[0].update.fields};archives.push(writes[1].update);return Response.json({writeResults:[{},{}]});}
   assert(u.pathname.includes('/projects/mock-project/databases/crm-whatsapp/documents/'));
+  if(u.pathname.endsWith('/whatsapp-test-reply-attempts'))return Response.json({documents:[{fields:{environment:str('test'),state:str('accepted'),createdAt:{timestampValue:new Date().toISOString()}}},{fields:{environment:str('production'),state:str('accepted'),createdAt:{timestampValue:new Date().toISOString()}}}]});
   if(u.pathname.endsWith('/whatsapp-test-service-metrics'))return Response.json({documents:archives});
   if(u.pathname.endsWith('/whatsapp-test-team/members')){
     const updateTime=new Date(Date.parse(stamp)+version*1000).toISOString();
@@ -120,10 +121,16 @@ async function main(){
  assert.equal(archives[0].fields.finalSector.stringValue,'agendamento');
  const metricsRoute=load('src/app/api/whatsapp/metrics/route');
  const metrics=await (await metricsRoute.GET(req(manager))).json();
- assert.equal(metrics.metrics.closed,1);assert.equal(metrics.metrics.open,0);assert(metrics.metrics.waitAverageSeconds>=59);assert(metrics.metrics.resolutionAverageSeconds>=metrics.metrics.waitAverageSeconds);
+ assert.equal(metrics.metrics.bot.accepted,1);assert.equal(metrics.metrics.waitSla.met,1);assert.equal(metrics.metrics.timeline.reduce((n,d)=>n+d.closed,0),1);assert.equal(metrics.metrics.closed,1);assert.equal(metrics.metrics.open,0);assert(metrics.metrics.waitAverageSeconds>=59);assert(metrics.metrics.resolutionAverageSeconds>=metrics.metrics.waitAverageSeconds);
  assert.equal(metrics.metrics.transfers,1);assert.equal(metrics.metrics.sectorTransfers,1);assert.equal(metrics.metrics.routes.financeiro__agendamento,1);
  assert.deepEqual(metrics.metrics.productivity['Teste 01'],{assumed:1,resolved:0});
  assert.deepEqual(metrics.metrics.productivity['Teste 02'],{assumed:1,resolved:1});
+  const filterReq=q=>new Request(origin+'/api/whatsapp/metrics?'+q,{headers:{Authorization:'Bearer '+manager}});
+ const filtered=(await (await metricsRoute.GET(filterReq('sector=agendamento&attendant=Teste+02&waitMinutes=1&resolutionMinutes=1'))).json()).metrics;
+ assert.equal(filtered.closed,1);assert.equal(filtered.bot.accepted,1);assert.equal(filtered.waitSla.measured,1);
+ const empty=(await (await metricsRoute.GET(filterReq('sector=financeiro'))).json()).metrics;assert.equal(empty.closed,0);assert.equal(empty.waitSla.percent,null);
+ const old=(await (await metricsRoute.GET(filterReq('from=2000-01-01&to=2000-01-02'))).json()).metrics;assert.equal(old.closed,0);assert.equal(old.bot.accepted,0);
+ assert.equal((await metricsRoute.GET(filterReq('from=2027-01-02&to=2027-01-01'))).status,400);
  assert.equal((await metricsRoute.GET(req(finance))).status,403);
  assert.equal((await metricsRoute.GET(isolatedReq())).status,403);
  assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'resolvido'})).status,409);
@@ -131,3 +138,4 @@ async function main(){
  console.log('[WhatsApp team] PASS: two synthetic users; manager view, sector/ownership isolation, cross-user mutation denied, availability and personal notifications');
 }
 main().catch(e=>{console.error('[WhatsApp team] fixture failed:',e.message);process.exitCode=1;}).finally(()=>{global.fetch=oldFetch});
+
