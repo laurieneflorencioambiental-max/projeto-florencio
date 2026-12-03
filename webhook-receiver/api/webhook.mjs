@@ -125,7 +125,9 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
       status:{stringValue:escalate?'pendente':'endereco_informado'},
       reason:{stringValue:escalate?(intent.human?'human_requested':intent.review?'unmatched_rule':'address_insistence'):'address_info'},
       lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},
-      createdAt:{timestampValue:now},updatedAt:{timestampValue:now}
+      createdAt:{timestampValue:now},updatedAt:{timestampValue:now},
+      metricsVersion:{integerValue:escalate?'1':'0'},initialSector:{stringValue:sector},firstAssumedAt:{nullValue:null},
+      transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}
     };
     const url=new URL(doc?docUrl:collection);
     if(doc) {
@@ -171,15 +173,21 @@ async function pauseFromManualEcho(candidate,config,accessToken,secret,expectedU
        (Number.isFinite(resolvedAt)&&candidate.sentAt<=resolvedAt))return false;
     const active=status==='pendente'||status==='em_atendimento';
     const now=new Date().toISOString();
+    const sector=(active||status==='endereco_informado')&&SECTORS.includes(f.sector?.stringValue)?f.sector.stringValue:'central_relacionamento';
+    const tracked=active&&f.metricsVersion?.integerValue==='1';
+    const assumptions={...(f.assumptions?.mapValue?.fields??{})};
+    const alias=f.assignee?.stringValue;
+    if(tracked&&status==='pendente'&&/^Teste [0-9]{2}$/.test(alias??'')){const previous=Number(assumptions[alias]?.integerValue??0);assumptions[alias]={integerValue:String(Math.min(1000000,previous+1))};}
     const fields={
       environment:{stringValue:'test'},status:{stringValue:'em_atendimento'},
       reason:{stringValue:'manual_reply'},
-      sector:{stringValue:(active||status==='endereco_informado')&&SECTORS.includes(f.sector?.stringValue)?f.sector.stringValue:'central_relacionamento'},
+      sector:{stringValue:sector},
       assignee:active?(f.assignee??{nullValue:null}):{nullValue:null},
       assigneeUid:active?(f.assigneeUid??{nullValue:null}):{nullValue:null},
       lastManualDigest:{stringValue:event},lastManualAt:{timestampValue:new Date(candidate.sentAt).toISOString()},
       createdAt:active?(f.createdAt??{timestampValue:now}):{timestampValue:now},
-      updatedAt:{timestampValue:now}
+      updatedAt:{timestampValue:now},
+      ...(!active?{metricsVersion:{integerValue:'1'},initialSector:{stringValue:sector},firstAssumedAt:{timestampValue:now},transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}}:tracked&&status==='pendente'?{firstAssumedAt:f.firstAssumedAt?.timestampValue?f.firstAssumedAt:{timestampValue:now},assumptions:{mapValue:{fields:assumptions}}}:{})
     };
     const url=new URL(doc?docUrl:collection);
     if(doc){url.searchParams.set('currentDocument.updateTime',doc.updateTime);for(const field of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',field);}

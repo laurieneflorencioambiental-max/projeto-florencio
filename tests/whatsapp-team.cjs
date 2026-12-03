@@ -29,6 +29,7 @@ function handoff(id,sector,assigneeUid,assignee){
 }
 const records=new Map([[id1,handoff(id1,'financeiro',finance,'Teste 01')],[id2,handoff(id2,'agendamento',appointments,'Teste 02')],[id3,handoff(id3,'agendamento',finance,'Teste 01')]]);
 Object.assign(process.env,{VERCEL_ENV:'preview',VERCEL_GIT_COMMIT_REF:'feat/whatsapp-embedded-signup',WHATSAPP_SIGNUP_ORIGIN:origin,FIREBASE_AUTH_API_KEY:'mock',NEXT_PUBLIC_WHATSAPP_TEST_AUTH_API_KEY:'mock-isolated',NEXT_PUBLIC_WHATSAPP_TEST_AUTH_PROJECT_ID:'florencio-whatsapp-auth-teste',WHATSAPP_ADMIN_UIDS:manager,WHATSAPP_FIRESTORE_PROJECT_ID:'mock-project',WHATSAPP_FIRESTORE_CLIENT_EMAIL:'mock@example.test',WHATSAPP_FIRESTORE_PRIVATE_KEY:crypto.generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'})});
+const archives=[];
 const oldFetch=global.fetch;
 global.fetch=async(url,opts={})=>{
   const u=new URL(String(url));const method=opts.method??'GET';
@@ -38,7 +39,10 @@ global.fetch=async(url,opts={})=>{
     return [manager,finance,appointments,unlinked].includes(id)?Response.json({users:[{localId:id}]}):Response.json({error:{message:'INVALID_ID_TOKEN'}},{status:400});
   }
   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'mock'});
-  assert.equal(u.hostname,'firestore.googleapis.com');assert(u.pathname.includes('/projects/mock-project/databases/crm-whatsapp/documents/'));
+  assert.equal(u.hostname,'firestore.googleapis.com');
+  if(u.pathname.endsWith('/databases/crm-whatsapp/documents:commit')){const writes=JSON.parse(opts.body).writes;assert.equal(writes.length,2);const doc=records.get(writes[0].update.name.split('/').pop());assert.equal(writes[0].currentDocument.updateTime,doc.updateTime);assert.equal(writes[1].currentDocument.exists,false);doc.fields={...doc.fields,...writes[0].update.fields};archives.push(writes[1].update);return Response.json({writeResults:[{},{}]});}
+  assert(u.pathname.includes('/projects/mock-project/databases/crm-whatsapp/documents/'));
+  if(u.pathname.endsWith('/whatsapp-test-service-metrics'))return Response.json({documents:archives});
   if(u.pathname.endsWith('/whatsapp-test-team/members')){
     const updateTime=new Date(Date.parse(stamp)+version*1000).toISOString();
     if(method==='PATCH'){assert.equal(u.searchParams.get('currentDocument.updateTime'),updateTime);const fields=JSON.parse(opts.body).fields;members=JSON.parse(fields.membersJson.stringValue);rev=Number(fields.revision.integerValue);version++;}
@@ -98,6 +102,32 @@ async function main(){
  assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);
  assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'resolvido'})).status,200);
  assert.equal((await inboxGet(appointments)).status,403);
+ // Measured lifecycle: finance assumes, transfers to appointments, who assumes and resolves.
+ records.clear();
+ const measured=handoff(id1,'financeiro',finance,'Teste 01');
+ const start=new Date(Date.now()-60000).toISOString();
+ Object.assign(measured.fields,{createdAt:{timestampValue:start},updatedAt:{timestampValue:start},metricsVersion:{integerValue:'1'},initialSector:str('financeiro'),firstAssumedAt:{nullValue:null},transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}});
+ records.set(id1,measured);
+ assert.equal((await patch(finance,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);
+ const first=records.get(id1).fields.firstAssumedAt.timestampValue;
+ assert.equal((await inbox.PATCH(transferReq(finance,{...move,expectedUpdatedAt:records.get(id1).fields.updatedAt.timestampValue}))).status,200);
+ assert.equal(records.get(id1).fields.transferCount.integerValue,'1');
+ assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);
+ assert.equal(records.get(id1).fields.firstAssumedAt.timestampValue,first);
+ assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'resolvido'})).status,200);
+ assert.equal(archives.length,1);
+ assert.equal(archives[0].fields.transferCount.integerValue,'1');
+ assert.equal(archives[0].fields.finalSector.stringValue,'agendamento');
+ const metricsRoute=load('src/app/api/whatsapp/metrics/route');
+ const metrics=await (await metricsRoute.GET(req(manager))).json();
+ assert.equal(metrics.metrics.closed,1);assert.equal(metrics.metrics.open,0);assert(metrics.metrics.waitAverageSeconds>=59);assert(metrics.metrics.resolutionAverageSeconds>=metrics.metrics.waitAverageSeconds);
+ assert.equal(metrics.metrics.transfers,1);assert.equal(metrics.metrics.sectorTransfers,1);assert.equal(metrics.metrics.routes.financeiro__agendamento,1);
+ assert.deepEqual(metrics.metrics.productivity['Teste 01'],{assumed:1,resolved:0});
+ assert.deepEqual(metrics.metrics.productivity['Teste 02'],{assumed:1,resolved:1});
+ assert.equal((await metricsRoute.GET(req(finance))).status,403);
+ assert.equal((await metricsRoute.GET(isolatedReq())).status,403);
+ assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'resolvido'})).status,409);
+ assert.equal(archives.length,1);
  console.log('[WhatsApp team] PASS: two synthetic users; manager view, sector/ownership isolation, cross-user mutation denied, availability and personal notifications');
 }
 main().catch(e=>{console.error('[WhatsApp team] fixture failed:',e.message);process.exitCode=1;}).finally(()=>{global.fetch=oldFetch});

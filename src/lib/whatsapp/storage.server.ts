@@ -1,5 +1,5 @@
 import 'server-only';
-import { createSign } from 'node:crypto';
+import { createSign,createHash } from 'node:crypto';
 import {readTestRoster,readTestMembers,validateTestRoster,memberMayAccess,type TestMember,type TestRoster} from '../../../webhook-receiver/lib/training.mjs';
 import { sealBusinessToken } from './token-vault.server';
 import { parseAppointmentInput, parseAppointmentStatus, type Appointment, type AppointmentInput, type AppointmentStatus } from './appointment-intake';
@@ -210,9 +210,30 @@ export async function updateTestHandoffStatus(id:string,status:'em_atendimento'|
   const doc=await response.json(),item=mapHandoff(doc);
   if(member&&(!item||!memberMayAccess(item,member)))throw new Error('HANDOFF_FORBIDDEN');
   if(!item || typeof doc.updateTime!=='string' || (item.status==='resolvido') || (status==='em_atendimento' && item.status!=='pendente') || (status==='resolvido' && item.status!=='em_atendimento')) throw new Error('HANDOFF_CONFLICT');
+  const now=new Date(Math.max(Date.now(),Date.parse(item.updatedAt)+1)).toISOString();
+  const fields:Record<string,MetricField>={status:{stringValue:status},updatedAt:{timestampValue:now}};
+  const current=doc.fields as Record<string,MetricField>;
+  if(current.metricsVersion?.integerValue==='1'&&status==='em_atendimento'){
+    if(!current.firstAssumedAt?.timestampValue)fields.firstAssumedAt={timestampValue:now};
+    const counts=metricMap(current.assumptions,/^Teste [0-9]{2}$/);
+    if(item.assignee)counts[item.assignee]=Math.min(1000000,(counts[item.assignee]??0)+1);
+    fields.assumptions=metricMapField(counts);
+  }
+  if(current.metricsVersion?.integerValue==='1'&&status==='resolvido'){
+    const metric=metricRecord({...current,...fields},item,now);
+    const base='projects/'+cfg.project+'/databases/crm-whatsapp/documents/';
+    const metricId=createHash('sha256').update(id+'|'+item.createdAt).digest('hex');
+    const commit=await request('https://firestore.googleapis.com/v1/'+base.slice(0,-1)+':commit',{method:'POST',headers,body:JSON.stringify({writes:[
+      {update:{name:base+'whatsapp-test-human-handoffs/'+id,fields},updateMask:{fieldPaths:Object.keys(fields)},currentDocument:{updateTime:doc.updateTime}},
+      {update:{name:base+'whatsapp-test-service-metrics/'+metricId,fields:metric},currentDocument:{exists:false}}
+    ]}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+    if([409,412].includes(commit.status))throw Error('HANDOFF_CONFLICT');
+    if(!commit.ok)throw Error('HANDOFF_STORAGE_FAILED');
+    return {...item,status,updatedAt:now};
+  }
   url.searchParams.set('currentDocument.updateTime',doc.updateTime);
-  url.searchParams.append('updateMask.fieldPaths','status');url.searchParams.append('updateMask.fieldPaths','updatedAt');
-  const update=await request(url,{method:'PATCH',headers,body:JSON.stringify({fields:{status:{stringValue:status},updatedAt:{timestampValue:new Date().toISOString()}}}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  for(const name of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',name);
+  const update=await request(url,{method:'PATCH',headers,body:JSON.stringify({fields}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
   if([409,412].includes(update.status)) throw new Error('HANDOFF_CONFLICT');
   if(!update.ok) throw new Error('HANDOFF_STORAGE_FAILED');
   const updated=mapHandoff(await update.json());if(!updated)throw new Error('HANDOFF_STORAGE_FAILED');return updated;
@@ -262,10 +283,55 @@ export async function transferTestHandoff(input:{id:string;sector:TestHandoff['s
   if(item.sector===input.sector&&item.assigneeUid===input.targetUid)throw Error('TRANSFER_INVALID');
   const sv=(stringValue:string)=>({stringValue});
   const now=new Date(Math.max(Date.now(),Date.parse(item.updatedAt)+1)).toISOString();
-  const fields={sector:sv(input.sector),assignee:dest?sv(dest.label):{nullValue:null},assigneeUid:dest?sv(dest.uid):{nullValue:null},status:sv('pendente'),updatedAt:{timestampValue:now},lastTransferAt:{timestampValue:now},previousSector:sv(item.sector),previousAssignee:item.assignee?sv(item.assignee):{nullValue:null}};
+  const fields:Record<string,MetricField>={sector:sv(input.sector),assignee:dest?sv(dest.label):{nullValue:null},assigneeUid:dest?sv(dest.uid):{nullValue:null},status:sv('pendente'),updatedAt:{timestampValue:now},lastTransferAt:{timestampValue:now},previousSector:sv(item.sector),previousAssignee:item.assignee?sv(item.assignee):{nullValue:null}};
+  if(doc.fields?.metricsVersion?.integerValue==='1'){
+    const routes=metricMap(doc.fields.transferRoutes,metricRoutePattern),route=item.sector+'__'+input.sector;
+    routes[route]=Math.min(1000000,(routes[route]??0)+1);
+    fields.transferCount={integerValue:String(Math.min(1000000,metricCount(doc.fields.transferCount)+1))};
+    fields.transferRoutes=metricMapField(routes);
+  }
   url.searchParams.set('currentDocument.updateTime',doc.updateTime);for(const name of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',name);
   const update=await request(url,{method:'PATCH',headers,body:JSON.stringify({fields}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
   if([409,412].includes(update.status))throw Error('TRANSFER_CONFLICT');
   if(!update.ok)throw Error('TRANSFER_UNAVAILABLE');
   const result=mapHandoff(await update.json());if(!result)throw Error('TRANSFER_UNAVAILABLE');return result;
+}
+
+type MetricField={stringValue?:string;integerValue?:string;timestampValue?:string;nullValue?:null;mapValue?:{fields:Record<string,MetricField>}};
+const metricSectors=['agendamento','documentos','comercial','financeiro','area_tecnica','central_relacionamento'];
+const metricRoutePattern=new RegExp('^(?:'+metricSectors.join('|')+')__(?:'+metricSectors.join('|')+')$');
+function metricCount(field:MetricField|undefined){const n=Number(field?.integerValue??0);return Number.isSafeInteger(n)&&n>=0&&n<=1000000?n:0;}
+function metricMap(field:MetricField|undefined,pattern:RegExp):Record<string,number>{return Object.fromEntries(Object.entries(field?.mapValue?.fields??{}).filter(([key])=>pattern.test(key)).map(([key,value])=>[key,metricCount(value)]));}
+function metricMapField(values:Record<string,number>):MetricField{return {mapValue:{fields:Object.fromEntries(Object.entries(values).map(([key,value])=>[key,{integerValue:String(value)}]))}};}
+function metricDuration(start:string|undefined,end:string|undefined):number|null{const a=Date.parse(start??''),b=Date.parse(end??'');return Number.isFinite(a)&&Number.isFinite(b)&&b>=a?Math.floor((b-a)/1000):null;}
+function metricRecord(fields:Record<string,MetricField>,item:TestHandoff,closedAt:string):Record<string,MetricField>{
+ const wait=metricDuration(item.createdAt,fields.firstAssumedAt?.timestampValue),resolution=metricDuration(item.createdAt,closedAt);
+ const v=(stringValue:string):MetricField=>({stringValue});
+ return {environment:v('test'),version:{integerValue:'1'},initialSector:v(metricSectors.includes(fields.initialSector?.stringValue??'')?fields.initialSector!.stringValue!:item.sector),finalSector:v(item.sector),
+ finalAssignee:item.assignee?v(item.assignee):{nullValue:null},createdAt:{timestampValue:item.createdAt},closedAt:{timestampValue:closedAt},
+ waitSeconds:wait===null?{nullValue:null}:{integerValue:String(wait)},resolutionSeconds:resolution===null?{nullValue:null}:{integerValue:String(resolution)},transferCount:{integerValue:String(metricCount(fields.transferCount))},transferRoutes:metricMapField(metricMap(fields.transferRoutes,metricRoutePattern)),assumptions:metricMapField(metricMap(fields.assumptions,/^Teste [0-9]{2}$/))};
+}
+type MetricDoc={fields?:Record<string,MetricField>};
+function metricSeconds(field:MetricField|undefined):number|null{if(field?.integerValue===undefined)return null;const n=Number(field.integerValue);return Number.isSafeInteger(n)&&n>=0?n:null;}
+export function summarizeTestMetrics(closed:MetricDoc[],open:MetricDoc[],hasMore=false,now=Date.now()){
+ const valid=closed.map(d=>d.fields??{}).filter(f=>f.environment?.stringValue==='test'&&f.version?.integerValue==='1'&&metricSectors.includes(f.finalSector?.stringValue??'')&&Number.isFinite(Date.parse(f.closedAt?.timestampValue??'')));
+ const active=open.map(d=>d.fields??{}).filter(f=>f.environment?.stringValue==='test'&&['pendente','em_atendimento'].includes(f.status?.stringValue??''));
+ const tracked=active.filter(f=>f.metricsVersion?.integerValue==='1');
+ const waits=valid.map(f=>metricSeconds(f.waitSeconds)).filter((n):n is number=>n!==null),resolutions=valid.map(f=>metricSeconds(f.resolutionSeconds)).filter((n):n is number=>n!==null);
+ const average=(n:number[])=>n.length?Math.round(n.reduce((a,b)=>a+b,0)/n.length):null;
+ const productivity:Record<string,{assumed:number;resolved:number}>={},sectors:Record<string,{resolved:number;pending:number;active:number}>={},routes:Record<string,number>={};
+ let transfers=0;
+ for(const sector of metricSectors)sectors[sector]={resolved:0,pending:0,active:0};
+ function collect(f:Record<string,MetricField>){transfers+=metricCount(f.transferCount);for(const [k,n] of Object.entries(metricMap(f.transferRoutes,metricRoutePattern)))routes[k]=(routes[k]??0)+n;for(const [k,n] of Object.entries(metricMap(f.assumptions,/^Teste [0-9]{2}$/))){const p=productivity[k]??={assumed:0,resolved:0};p.assumed+=n;}}
+ for(const f of valid){collect(f);sectors[f.finalSector!.stringValue!].resolved++;const alias=f.finalAssignee?.stringValue??'';if(/^Teste [0-9]{2}$/.test(alias)){const p=productivity[alias]??={assumed:0,resolved:0};p.resolved++;}}
+ for(const f of active){const sector=f.sector?.stringValue??'';if(metricSectors.includes(sector))sectors[sector][f.status?.stringValue==='pendente'?'pending':'active']++;}for(const f of tracked)collect(f);
+ const liveWaits=tracked.filter(f=>f.status?.stringValue==='pendente').map(f=>metricDuration(f.updatedAt?.timestampValue,new Date(now).toISOString())).filter((n):n is number=>n!==null);
+ return {closed:valid.length,open:active.length,untrackedOpen:active.length-tracked.length,waitAverageSeconds:average(waits),waitSamples:waits.length,resolutionAverageSeconds:average(resolutions),resolutionSamples:resolutions.length,liveWaitSeconds:liveWaits.length?Math.max(...liveWaits):null,transfers,sectorTransfers:Object.entries(routes).filter(([key])=>{const[a,b]=key.split('__');return a!==b;}).reduce((sum,[,n])=>sum+n,0),routes,productivity,sectors,hasMore};
+}
+export async function getTestMetrics(request:typeof fetch=fetch){
+ const {project,token}=await getTestStorageContext(request);
+ const base='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/';
+ const load=async(collection:string,sort:string,size:string)=>{const url=new URL(base+collection);url.searchParams.set('pageSize',size);url.searchParams.set('orderBy',sort);const r=await request(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('METRICS_UNAVAILABLE');return r.json();};
+ const [closed,open]=await Promise.all([load('whatsapp-test-service-metrics','closedAt desc','100'),load('whatsapp-test-human-handoffs','updatedAt desc','50')]);
+ return summarizeTestMetrics(closed.documents??[],open.documents??[],!!closed.nextPageToken||!!open.nextPageToken);
 }
