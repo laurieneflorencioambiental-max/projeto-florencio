@@ -51,7 +51,7 @@ test('signed test echo reaches pause handler; foreign assets and delivery status
    calls++;const u=new URL(url);
    if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fake'});
    assert.equal(u.hostname,'firestore.googleapis.com');
-   if(opts.method==='POST'){writes++;const fields=JSON.parse(opts.body).fields;assert.equal(fields.status.stringValue,'em_atendimento');assert.equal(fields.reason.stringValue,'manual_reply');return Response.json({});}
+   if(opts.method==='POST'){if(u.pathname.endsWith('/whatsapp-test-inbox'))return Response.json({});writes++;const fields=JSON.parse(opts.body).fields;assert.equal(fields.status.stringValue,'em_atendimento');assert.equal(fields.reason.stringValue,'manual_reply');return Response.json({});}
    return new Response(null,{status:404});
  };
  const make=(id='1177893114843156',phone='1432881259912328',field='smb_message_echoes')=>({object:'whatsapp_business_account',entry:[{id,changes:[{field,value:{metadata:{phone_number_id:phone},message_echoes:[raw]}}]}]});

@@ -1,0 +1,53 @@
+import {NextRequest,NextResponse} from 'next/server';
+import {requireWhatsAppIdentity,requireWhatsAppIsolatedIdentity,isWhatsAppAdministrator} from '@/lib/whatsapp/admin.server';
+import {getTeamMembers} from '@/lib/whatsapp/team-storage.server';
+import {getTestStorageContext,listTestHandoffs} from '@/lib/whatsapp/storage.server';
+import {memberMayAccess} from '../../../../../webhook-receiver/lib/training.mjs';
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+const reply=(status:number,body:Record<string,unknown>)=>NextResponse.json(body,{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}});
+async function authorize(req:NextRequest,mutating:boolean){
+ if(process.env.VERCEL_ENV!=='preview'||process.env.VERCEL_GIT_COMMIT_REF!=='feat/whatsapp-embedded-signup')throw Error('DISABLED');
+ if(mutating&&(!process.env.WHATSAPP_SIGNUP_ORIGIN||req.headers.get('origin')!==process.env.WHATSAPP_SIGNUP_ORIGIN))throw Error('FORBIDDEN');
+ const isolated=req.headers.get('x-whatsapp-test-auth')==='isolated';
+ const uid=await (isolated?requireWhatsAppIsolatedIdentity(req.headers.get('authorization')):requireWhatsAppIdentity(req.headers.get('authorization')));
+ if(!isolated&&isWhatsAppAdministrator(uid))return {manager:true,uid,since:null};
+ const team=await getTeamMembers(),member=team.members.find(m=>m.uid===uid);
+ const active=(await listTestHandoffs()).find(h=>h.status!=='resolvido'&&memberMayAccess(h,member??null));
+ if(!active)throw Error('FORBIDDEN');
+ const since=Date.parse(active.createdAt);if(!Number.isFinite(since))throw Error('FORBIDDEN');
+ return {manager:false,uid,since};
+}
+function fail(e:unknown){return reply(e instanceof Error&&['FORBIDDEN','ADMIN_UNAUTHORIZED'].includes(e.message)?403:503,{status:'unavailable'});}
+type Field={stringValue?:string;timestampValue?:string};
+type Doc={name?:string;fields?:Record<string,Field>};
+export async function GET(req:NextRequest){
+ try{
+  const auth=await authorize(req,false),{project,token}=await getTestStorageContext();
+  const url=new URL('https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-inbox');
+  url.searchParams.set('pageSize','100');url.searchParams.set('orderBy','createdAt desc');
+  const response=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error('STORAGE');const data=await response.json();
+  const messages=(Array.isArray(data.documents)?data.documents:[]).flatMap((doc:Doc)=>{
+   const f=doc.fields??{},id=doc.name?.split('/').pop()??'',at=f.createdAt?.timestampValue??'',direction=f.direction?.stringValue??'',status=f.status?.stringValue??'',body=f.body?.stringValue??'';
+   if(!/^[a-f0-9]{64}$/.test(id)||f.environment?.stringValue!=='test'||f.conversation?.stringValue!=='test-recipient'||!['incoming','automatic','manual','device'].includes(direction)||!['received','accepted','claimed','rejected','uncertain'].includes(status)||!Number.isFinite(Date.parse(at))||body.length>8000||(auth.since!==null&&Date.parse(at)<auth.since))return [];
+   return [{id,at,direction,status,body}];
+  });
+  return reply(200,{messages:messages.reverse(),hasMore:typeof data.nextPageToken==='string'&&!!data.nextPageToken});
+ }catch(e){return fail(e);}
+}
+export async function POST(req:NextRequest){
+ try{
+  const auth=await authorize(req,true);
+  if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(400,{status:'invalid'});
+  const raw=await req.text();if(raw.length>4096)return reply(400,{status:'invalid'});
+  let body;try{body=JSON.parse(raw);}catch{return reply(400,{status:'invalid'});}
+  if(!body||typeof body.body!=='string'||body.body.trim().length===0||body.body.length>500||typeof body.id!=='string'||!/^[a-f0-9-]{36}$/.test(body.id)||Object.keys(body).some(k=>!['id','body'].includes(k)))return reply(400,{status:'invalid'});
+  const key=process.env.WHATSAPP_TEST_INBOX_BRIDGE_KEY;
+  if(!key||!(/^[a-f0-9]{64}$/).test(key))throw Error('DISABLED');
+  const response=await fetch('https://crm-florencio-whatsapp-teste.vercel.app/api/inbox',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':key},body:JSON.stringify({id:body.id,body:body.body,memberUid:auth.manager?null:auth.uid}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+  const result=await response.json();
+  if(!['accepted','rejected','uncertain','invalid','forbidden','not_sent','already_claimed','disabled'].includes(result.status))throw Error('BRIDGE');
+  return reply(response.status,{status:result.status});
+ }catch(e){return fail(e);}
+}

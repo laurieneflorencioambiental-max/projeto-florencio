@@ -4,6 +4,8 @@
 import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
 import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
 
+import {inboundPreview,recordInbox} from '../lib/inbox.mjs';
+
 const project = 'studio-4254367347-1a796';
 const account = 'crm-whatsapp@studio-4254367347-1a796.iam.gserviceaccount.com';
 const testWaba = '1177893114843156';
@@ -149,7 +151,7 @@ function manualEchoCandidate(echo,config,now=Date.now()){
   if(sentAt>now+60000 || now-sentAt>=24*60*60*1000)return null;
   return {id:echo.id,sentAt};
 }
-async function pauseFromManualEcho(candidate,config,accessToken,secret){
+async function pauseFromManualEcho(candidate,config,accessToken,secret,expectedUid=null){
   const key=createHmac('sha256',secret).update('human-handoff:').update(config.recipient).digest('hex');
   const event=createHmac('sha256',secret).update('manual-echo:').update(candidate.id).digest('hex');
   const collection='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs';
@@ -161,6 +163,7 @@ async function pauseFromManualEcho(candidate,config,accessToken,secret){
     const doc=response.ok?await response.json():null;
     const f=doc?.fields??{}, status=f.status?.stringValue;
     if(doc&&(f.environment?.stringValue!=='test'||!['endereco_informado','pendente','em_atendimento','resolvido'].includes(status)||typeof doc.updateTime!=='string'))throw Error('handoff_invalid');
+    if(expectedUid!==null&&(!['pendente','em_atendimento'].includes(status)||f.assigneeUid?.stringValue!==expectedUid))throw Error('manual_echo_forbidden');
     const last=Date.parse(f.lastManualAt?.timestampValue??'');
     const resolvedAt=status==='resolvido'?Date.parse(f.updatedAt?.timestampValue??''):NaN;
     // A retried or delayed echo must not reopen a closed conversation.
@@ -237,6 +240,7 @@ async function sendTestReply(candidate,config,accessToken,secret) {
     if (response.ok && typeof result?.messages?.[0]?.id==='string') state='accepted';
     else state='rejected';
     console.info('[WhatsApp test] automated reply '+state+(code===null?'':' code='+code));
+    if(state==='accepted'){try{await recordInbox({id:candidate.id,direction:'automatic',body:candidate.historyBody??'[Resposta automática enviada]',status:'accepted',at:new Date().toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox automatic metadata unavailable');}}
     if(state==='rejected')console.warn('[WhatsApp test] Meta send diagnostic '+JSON.stringify(metaSendDiagnostic(result,response.status)));
   } catch { console.warn('[WhatsApp test] automated reply outcome uncertain; no automatic retry'); }
   // Only technical outcome. No body, phone, message ID or API response is stored.
@@ -387,7 +391,7 @@ async function handler(request) {
   const replies=[];
   const outbound=replyConfig();
   // Process manual app replies before inbound replies in a mixed batch.
-  try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate)await pauseFromManualEcho(candidate,outbound,accessToken,secret);}}
+  try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate){await pauseFromManualEcho(candidate,outbound,accessToken,secret);try{await recordInbox({id:candidate.id,direction:'device',body:inboundPreview(echo),status:'received',at:new Date(candidate.sentAt).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox echo metadata unavailable');}}}}
   catch{console.warn('[WhatsApp test] manual echo persistence failed');return reply(503,'retry');}
   if(manualEchoes.length&&!testChanges.length)return reply(200,'ok');
   const intakeCounts=Object.create(null);
@@ -396,6 +400,9 @@ async function handler(request) {
       if (Array.isArray(change.value.messages)) {
         for (const message of change.value.messages) {
           messages++;
+          if(outbound&&message?.from===outbound.recipient&&typeof message.id==='string'&&/^wamid\.[A-Za-z0-9_+=/-]{1,300}$/.test(message.id)&&typeof message.timestamp==='string'&&/^\d{10}$/.test(message.timestamp)){
+            try{await recordInbox({id:message.id,direction:'incoming',body:inboundPreview(message),status:'received',at:new Date(Number(message.timestamp)*1000).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox incoming metadata unavailable');}
+          }
           const category = classifyTestMessage(message);
           const appointment=parseTestAppointment(message);
           if (appointment) {
@@ -437,7 +444,7 @@ async function handler(request) {
   catch { console.error('[WhatsApp test] receipt storage failed'); return reply(503,'retry'); }
   // At most one API attempt per incoming message. Keep receipt/appointment independent.
   for (const candidate of replies) {
-    try {const body=await routeTestReply(candidate,outbound,accessToken,secret,knowledge.systemReplies);if(body)await sendTestReply({...candidate,body},outbound,accessToken,secret);}
+    try {const body=await routeTestReply(candidate,outbound,accessToken,secret,knowledge.systemReplies);if(body)await sendTestReply({...candidate,body,historyBody:Object.values(knowledge.systemReplies).includes(body)?body:undefined},outbound,accessToken,secret);}
     catch {console.warn('[WhatsApp test] reply attempt not confirmed; no automatic retry');}
   }
   // Test workflow only acknowledges metadata. Do not cause Meta retries when
@@ -446,5 +453,5 @@ async function handler(request) {
   catch { console.warn('[WhatsApp test] N8N metadata delivery not confirmed'); }
   return reply(200,'ok');
 }
-export {manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
+export {getFirestoreToken,replyConfig,manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
 export default {fetch:handler};
