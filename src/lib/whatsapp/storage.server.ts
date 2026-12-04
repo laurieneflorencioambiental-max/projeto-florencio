@@ -185,7 +185,7 @@ function mapHandoff(doc:unknown):TestHandoff|null {
   const f=d.fields,id=d.name?.split('/').pop()??'';
   if(!f || !handoffIdPattern.test(id) || f.environment?.stringValue!=='test' || !['agendamento','documentos','comercial','financeiro','area_tecnica','central_relacionamento'].includes(f.sector?.stringValue??'')) throw new Error('HANDOFF_INVALID');
   const status=f.status?.stringValue;
-  if(status==='endereco_informado') return null;
+  if(['endereco_informado','bot_awaiting','bot_confirmed'].includes(status??'')) return null;
   const reason=f.reason?.stringValue;
   if(!['pendente','em_atendimento','resolvido'].includes(status??'') || !['address_insistence','human_requested','unmatched_rule','manual_reply'].includes(reason??'')) throw new Error('HANDOFF_INVALID');
   return {id,status:status as TestHandoffStatus,reason:reason as TestHandoff['reason'],sector:f.sector?.stringValue as TestHandoff['sector'],
@@ -335,15 +335,15 @@ export function managementMetrics(closed:MetricDoc[],open:MetricDoc[],attempts:M
  const inScope=(f:Record<string,MetricField>,closed:boolean)=>(!filter.sector||f[closed?'finalSector':'sector']?.stringValue===filter.sector)&&(!filter.attendant||f[closed?'finalAssignee':'assignee']?.stringValue===filter.attendant);
  const valid=closed.filter(({fields:f={}})=>f.environment?.stringValue==='test'&&f.version?.integerValue==='1'&&metricSectors.includes(f.finalSector?.stringValue??'')&&inPeriod(f.closedAt?.timestampValue)&&inScope(f,true));
  const active=open.filter(({fields:f={}})=>f.environment?.stringValue==='test'&&['pendente','em_atendimento'].includes(f.status?.stringValue??'')&&inPeriod(f.createdAt?.timestampValue)&&inScope(f,false));
- const summary=summarizeTestMetrics(valid,active,hasMore,now);
+ const botResolved=valid.filter(d=>d.fields?.resolutionMode?.stringValue==='bot').length;const humanValid=valid.filter(d=>d.fields?.resolutionMode?.stringValue!=='bot');const humanResolved=humanValid.length;const total=botResolved+humanResolved;const resolutionShare={bot:botResolved,human:humanResolved,total,botPercent:total?Math.round(botResolved*1000/total)/10:null,humanPercent:total?Math.round(humanResolved*1000/total)/10:null};const summary=summarizeTestMetrics(humanValid,active,hasMore,now);
  const threshold=(minutes:number|undefined,fallback:number)=>Number.isFinite(minutes)&&minutes!>=1&&minutes!<=10080?minutes!*60:fallback*60;
  const sla=(values:(number|null)[],limit:number)=>{const known=values.filter((n):n is number=>n!==null),met=known.filter(n=>n<=limit).length;return {targetMinutes:limit/60,met,missed:known.length-met,measured:known.length,percent:known.length?Math.round(100*met/known.length):null};};
  const waitSla=sla(valid.map(d=>metricSeconds(d.fields?.waitSeconds)),threshold(filter.waitMinutes,15));
  const resolutionSla=sla(valid.map(d=>metricSeconds(d.fields?.resolutionSeconds)),threshold(filter.resolutionMinutes,60));
  const timeline:Record<string,{closed:number;automatic:number;handoffs:number}>={};
  const bucket=(date:string)=>timeline[date]??={closed:0,automatic:0,handoffs:0};
- for(const {fields:f={}} of valid)bucket(day(f.closedAt?.timestampValue)).closed++;
- for(const {fields:f={}} of [...valid,...active])if(inPeriod(f.createdAt?.timestampValue))bucket(day(f.createdAt?.timestampValue)).handoffs++;
+ for(const {fields:f={}} of humanValid)bucket(day(f.closedAt?.timestampValue)).closed++;
+ for(const {fields:f={}} of [...humanValid,...active])if(inPeriod(f.createdAt?.timestampValue))bucket(day(f.createdAt?.timestampValue)).handoffs++;
  const bot={accepted:0,rejected:0,uncertain:0,claimed:0,hasMore:botHasMore,global:true};
  for(const {fields:f={}} of attempts){
   if(f.environment?.stringValue!=='test'||!inPeriod(f.createdAt?.timestampValue))continue;
@@ -352,7 +352,7 @@ export function managementMetrics(closed:MetricDoc[],open:MetricDoc[],attempts:M
   else if(state==='rejected')bot.rejected++;else if(state==='uncertain')bot.uncertain++;else if(state==='claimed')bot.claimed++;
  }
  const attendants=[...new Set([...closed,...open].flatMap(({fields:f={}})=>f.environment?.stringValue==='test'?[f.finalAssignee?.stringValue,f.assignee?.stringValue,...Object.keys(metricMap(f.assumptions,/^Teste [0-9]{2}$/))]:[]).filter((a):a is string=>!!a&&/^Teste [0-9]{2}$/.test(a)))].sort();
- return {...summary,waitSla,resolutionSla,bot,attendants,timeline:Object.entries(timeline).sort(([a],[b])=>a.localeCompare(b)).map(([date,v])=>({date,...v})),filter};
+ return {...summary,resolutionShare,waitSla,resolutionSla,bot,attendants,timeline:Object.entries(timeline).sort(([a],[b])=>a.localeCompare(b)).map(([date,v])=>({date,...v})),filter};
 }
 export async function getTestMetrics(request:typeof fetch=fetch,filter:MetricsFilter={}){
  const {project,token}=await getTestStorageContext(request);

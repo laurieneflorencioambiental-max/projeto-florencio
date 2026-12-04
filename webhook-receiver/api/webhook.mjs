@@ -93,15 +93,35 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     const doc=response.ok?await response.json():null;
     const f=doc?.fields??{};
     const status=f.status?.stringValue;
-    if(doc && (f.environment?.stringValue!=='test' || !['endereco_informado','pendente','em_atendimento','resolvido'].includes(status) || typeof doc.updateTime!=='string')) throw new Error('handoff_invalid');
+    if(doc && (f.environment?.stringValue!=='test' || !['endereco_informado','bot_awaiting','bot_confirmed','pendente','em_atendimento','resolvido'].includes(status) || typeof doc.updateTime!=='string')) throw new Error('handoff_invalid');
     if(status==='pendente'||status==='em_atendimento'){
       return status==='pendente' && f.lastEventDigest?.stringValue===event?systemReplies.handoffReply:null;
     }
+    if(candidate.confirmation){
+      if(status!=='bot_awaiting'||!/^([a-f0-9]{64})$/.test(f.botReplyDigest?.stringValue??''))return null;
+      const started=Date.parse(f.createdAt?.timestampValue??'');
+      if(!Number.isFinite(started)||Date.now()-started>=86400000||candidate.receivedAt<started-1000)return null;
+      const digest=f.botReplyDigest.stringValue;
+      const base='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/';
+      const accepted=await fetch(base+'whatsapp-test-reply-attempts/'+digest,{headers:auth,redirect:'error',signal:AbortSignal.timeout(8000)});
+      if(!accepted.ok)return null;
+      const replyFields=(await accepted.json()).fields??{};
+      if(replyFields.environment?.stringValue!=='test'||replyFields.state?.stringValue!=='accepted')return null;
+      const now=new Date().toISOString();
+      const prefix='projects/'+project+'/databases/crm-whatsapp/documents/';
+      const writes=[{update:{name:prefix+'whatsapp-test-human-handoffs/'+key,fields:{status:{stringValue:'bot_confirmed'},updatedAt:{timestampValue:now}}},updateMask:{fieldPaths:['status','updatedAt']},currentDocument:{updateTime:doc.updateTime}},{update:{name:prefix+'whatsapp-test-service-metrics/bot-'+digest,fields:{environment:{stringValue:'test'},version:{integerValue:'1'},resolutionMode:{stringValue:'bot'},finalSector:f.sector,createdAt:{timestampValue:f.createdAt.timestampValue},closedAt:{timestampValue:now}}},currentDocument:{exists:false}}];
+      const saved=await fetch(base.slice(0,-1)+':commit',{method:'POST',headers:auth,body:JSON.stringify({writes}),redirect:'error',signal:AbortSignal.timeout(8000)});
+      if([409,412].includes(saved.status))continue;
+      if(!saved.ok)throw Error('bot_resolution_failed');
+      console.info('[WhatsApp test] customer confirmed bot resolution');
+      return 'Obrigado pela confirmação!';
+    }
+    if(candidate.confirmable){const digest=createHmac('sha256',secret).update('reply:').update(candidate.id).digest('hex');const prior=await fetch(collection.replace('whatsapp-test-human-handoffs','whatsapp-test-reply-attempts')+'/'+digest,{headers:auth,redirect:'error',signal:AbortSignal.timeout(8000)});if(prior.ok)return null;if(prior.status!==404)throw Error('reply_marker_read_failed');}
     const last=Date.parse(f.lastAddressAt?.timestampValue??'');
     const withinAddressWindow=status==='endereco_informado' && Number.isFinite(last) && Date.now()-last<24*60*60*1000;
     const repeated=withinAddressWindow && f.lastEventDigest?.stringValue!==event;
     const escalate=intent.human || intent.review || (intent.address && (repeated || intent.resistance)) || (intent.resistance && withinAddressWindow);
-    if(!escalate && !intent.address) return candidate.body;
+    if(!escalate && !intent.address && !candidate.confirmable){if(status==='bot_awaiting'){const u=new URL(docUrl);u.searchParams.set('currentDocument.updateTime',doc.updateTime);u.searchParams.append('updateMask.fieldPaths','status');const r=await fetch(u,{method:'PATCH',headers:auth,body:JSON.stringify({fields:{status:{stringValue:'bot_confirmed'}}}),redirect:'error',signal:AbortSignal.timeout(8000)});if([409,412].includes(r.status))continue;if(!r.ok)throw Error('bot_pending_clear_failed');}return candidate.body;}
     if(!escalate && withinAddressWindow && f.lastEventDigest?.stringValue===event) return candidate.body;
     const now=new Date().toISOString();
     const sector=(intent.resistance&&!intent.address&&!intent.human&&!intent.review&&withinAddressWindow&&SECTORS.includes(f.sector?.stringValue))?f.sector.stringValue:candidate.sector;
@@ -122,9 +142,9 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
       assignee:assignee?{stringValue:assignee}:{nullValue:null},
       assigneeUid:assigneeUid?{stringValue:assigneeUid}:{nullValue:null},
       rotation:{mapValue:{fields:Object.fromEntries(Object.entries(cursors).map(([s,v])=>[s,{stringValue:v}]))}},
-      status:{stringValue:escalate?'pendente':'endereco_informado'},
+      status:{stringValue:escalate?'pendente':candidate.confirmable?'bot_awaiting':'endereco_informado'},
       reason:{stringValue:escalate?(intent.human?'human_requested':intent.review?'unmatched_rule':'address_insistence'):'address_info'},
-      lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},
+      botReplyDigest:candidate.confirmable&&!escalate?{stringValue:createHmac('sha256',secret).update('reply:').update(candidate.id).digest('hex')}:{nullValue:null},lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},
       createdAt:{timestampValue:now},updatedAt:{timestampValue:now},
       metricsVersion:{integerValue:escalate?'1':'0'},initialSector:{stringValue:sector},firstAssumedAt:{nullValue:null},
       transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}
@@ -138,7 +158,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     if([409,412].includes(write.status)) continue;
     if(!write.ok) throw new Error('handoff_write_failed');
     if(escalate) console.info('[WhatsApp test] human handoff queued');
-    return escalate?systemReplies.handoffReply:candidate.body;
+    return escalate?systemReplies.handoffReply:candidate.confirmable?candidate.body+'\n\nConsegui esclarecer sua dúvida? Se sim, responda: Sim, resolveu minha dúvida.':candidate.body;
   }
   throw new Error('handoff_conflict');
 }
@@ -164,7 +184,7 @@ async function pauseFromManualEcho(candidate,config,accessToken,secret,expectedU
     if(!response.ok&&response.status!==404)throw Error('manual_echo_read_failed');
     const doc=response.ok?await response.json():null;
     const f=doc?.fields??{}, status=f.status?.stringValue;
-    if(doc&&(f.environment?.stringValue!=='test'||!['endereco_informado','pendente','em_atendimento','resolvido'].includes(status)||typeof doc.updateTime!=='string'))throw Error('handoff_invalid');
+    if(doc&&(f.environment?.stringValue!=='test'||!['endereco_informado','bot_awaiting','bot_confirmed','pendente','em_atendimento','resolvido'].includes(status)||typeof doc.updateTime!=='string'))throw Error('handoff_invalid');
     if(expectedUid!==null&&(!['pendente','em_atendimento'].includes(status)||f.assigneeUid?.stringValue!==expectedUid))throw Error('manual_echo_forbidden');
     const last=Date.parse(f.lastManualAt?.timestampValue??'');
     const resolvedAt=status==='resolvido'?Date.parse(f.updatedAt?.timestampValue??''):NaN;
@@ -411,6 +431,12 @@ async function handler(request) {
           if(outbound&&message?.from===outbound.recipient&&typeof message.id==='string'&&/^wamid\.[A-Za-z0-9_+=/-]{1,300}$/.test(message.id)&&typeof message.timestamp==='string'&&/^\d{10}$/.test(message.timestamp)){
             try{await recordInbox({id:message.id,direction:'incoming',body:inboundPreview(message),status:'received',at:new Date(Number(message.timestamp)*1000).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox incoming metadata unavailable');}
           }
+          const normalized=message?.type==='text'&&typeof message.text?.body==='string'?message.text.body.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/^teste\s*:\s*/,'').replace(/[.!?]+$/,'').trim():'';
+          if(/^(?:sim,? resolveu minha duvida|sim,? esclareceu minha duvida)$/.test(normalized)){
+            const candidate=replyCandidate(message,'Obrigado pela confirmação!',outbound);
+            if(candidate)replies.push({...candidate,confirmation:true,receivedAt:Number(message.timestamp)*1000});
+            continue;
+          }
           const category = classifyTestMessage(message);
           const appointment=parseTestAppointment(message);
           if (appointment) {
@@ -437,7 +463,7 @@ async function handler(request) {
             triageCounts[selected.sector]=(triageCounts[selected.sector]??0)+1;
             const body=review?knowledge.systemReplies.handoffReply:selected.body;
             const candidate=replyCandidate(message,body ?? (effective.resistance?'__handoff_check__':null),outbound);
-            if (candidate) replies.push({...candidate,body,sector,intent:{...effective,review}});
+            if (candidate) replies.push({...candidate,body,sector,confirmable:selected.source==='service_info'&&!effective.aso&&!effective.address&&!effective.human&&!effective.resistance&&!review,intent:{...effective,review}});
           }
         }
       }
@@ -463,3 +489,4 @@ async function handler(request) {
 }
 export {getFirestoreToken,replyConfig,manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
 export default {fetch:handler};
+

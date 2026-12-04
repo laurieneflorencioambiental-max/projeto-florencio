@@ -64,3 +64,28 @@ test('signed test echo reaches pause handler; foreign assets and delivery status
   assert.equal((await send(make())).status,200);assert.equal(writes,1);
  }finally{global.fetch=original;for(const key of Object.keys(process.env))if(!(key in env))delete process.env[key];Object.assign(process.env,env);}
 });
+
+test('customer confirmation requires accepted informational response, archives once and never counts human-active',async()=>{
+ const original=global.fetch;let doc=null,archived=0,accepted=false;
+ global.fetch=async(url,opts={})=>{
+  const u=new URL(url),body=opts.body?JSON.parse(opts.body):null;
+  if(u.pathname.endsWith('documents:commit')){assert.equal(body.writes[0].currentDocument.updateTime,doc.updateTime);assert.equal(body.writes[1].currentDocument.exists,false);assert.equal(body.writes[1].update.fields.resolutionMode.stringValue,'bot');doc.fields={...doc.fields,...body.writes[0].update.fields};archived++;return Response.json({});}
+  if(u.pathname.includes('whatsapp-test-reply-attempts'))return accepted?Response.json({fields:{environment:sv('test'),state:sv('accepted')}}):new Response(null,{status:404});
+  if(opts.method==='POST'){doc={fields:body.fields,updateTime:'v1'};return Response.json(doc);}
+  if(opts.method==='PATCH'){doc.fields={...doc.fields,...body.fields};return Response.json(doc);}
+  return doc?Response.json(doc):new Response(null,{status:404});
+ };
+ try{
+  const confirm={id:'wamid.confirm',confirmation:true,receivedAt:Date.now()+1000,body:'confirmation'};
+  const question={id:'wamid.question',body:'approved hours',sector:'agendamento',intent:{info:true},confirmable:true};
+  assert.equal(await routeTestReply(confirm,config,'mock','secret',{}),null);
+  assert.match(await routeTestReply(question,config,'mock','secret',{}),/Consegui esclarecer/);
+  assert.equal(await routeTestReply(confirm,config,'mock','secret',{}),null);
+  accepted=true;
+  assert.equal(await routeTestReply(confirm,config,'mock','secret',{}),'Obrigado pela confirmação!');
+  assert.equal(await routeTestReply(confirm,config,'mock','secret',{}),null);
+  assert.equal(archived,1);
+  doc.fields.status=sv('em_atendimento');
+  assert.equal(await routeTestReply(confirm,config,'mock','secret',{}),null);assert.equal(archived,1);
+ }finally{global.fetch=original;}
+});
