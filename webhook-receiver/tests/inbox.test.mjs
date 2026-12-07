@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {fictionalText,inboundPreview,recordInbox,updateInbox} from '../lib/inbox.mjs';
+import {fictionalText,inboundPreview,recordInbox,updateInbox,conversationId} from '../lib/inbox.mjs';
 import {default as receiver} from '../api/inbox.mjs';
 test('history opt-in and content guards',()=>{
  assert.equal(inboundPreview({type:'text',text:{body:'TESTE: Olá, empresa fictícia'}}),'Olá, empresa fictícia');
@@ -7,22 +7,7 @@ test('history opt-in and content guards',()=>{
  assert.match(inboundPreview({type:'text',text:{body:'TESTE: CPF: 123.456.789-00'}}),/não armazenado/);
  assert.equal(fictionalText('teste@example.test'),null);assert.equal(fictionalText('Olá!'),'Olá!');
 });
-test('history record is scoped, deduplicated and excludes raw identifiers',async()=>{
- let payload,url;const write=async(u,o)=>{url=new URL(u);payload=JSON.parse(o.body);return Response.json({});};
- const row=await recordInbox({id:'wamid.fake1',direction:'incoming',body:'Teste fictício',status:'received',at:'2026-12-03T12:00:00.000Z'},'token','fake-secret',write);
- assert.match(url.pathname,/databases\/crm-whatsapp\/documents\/whatsapp-test-inbox$/);
- assert.match(url.searchParams.get('documentId'),/^[a-f0-9]{64}$/);assert(!JSON.stringify(payload).includes('wamid.fake1'));assert.equal(payload.fields.environment.stringValue,'test');
- const duplicate=await recordInbox({id:'wamid.fake1',direction:'incoming',body:'Teste fictício',status:'received',at:'2026-12-03T12:00:00.000Z'},'token','fake-secret',async()=>new Response(null,{status:409}));assert.equal(duplicate.created,false);assert.equal(duplicate.key,row.key);
- await updateInbox(row.key,'accepted','token',async(u,o)=>{assert.equal(new URL(u).searchParams.get('updateMask.fieldPaths'),'status');assert.equal(JSON.parse(o.body).fields.status.stringValue,'accepted');return Response.json({});});
-});
-test('manual endpoint rejects see-only clients without dedicated key and invalid body',async()=>{
- const prev={...process.env};Object.assign(process.env,{WHATSAPP_WEBHOOK_TEST_ENABLED:'true',WHATSAPP_TEST_INBOX_BRIDGE_KEY:'a'.repeat(64)});
- try{
- const request=(key,body)=>new Request('https://test.invalid/api/inbox',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':key},body:JSON.stringify(body)});
- assert.equal((await receiver.fetch(request('b'.repeat(64),{}))).status,403);
- assert.equal((await receiver.fetch(request('a'.repeat(64),{body:'CPF: 12345678900'}))).status,400);
- }finally{for(const k of Object.keys(process.env))if(!(k in prev))delete process.env[k];Object.assign(process.env,prev);}
-});
+
 test('manual send claims once, pauses only allowed test recipient and keeps Meta result',async()=>{
  const old=global.fetch,prev={...process.env};
  const {generateKeyPairSync}=await import('node:crypto');
@@ -46,4 +31,32 @@ test('manual send claims once, pauses only allowed test recipient and keeps Meta
   assert.equal((await (await receiver.fetch(request())).json()).status,'accepted');assert.equal(sends,1);assert.equal(saved,'accepted');
   assert.equal((await receiver.fetch(request())).status,409);assert.equal(sends,1);
  }finally{global.fetch=old;for(const k of Object.keys(process.env))if(!(k in prev))delete process.env[k];Object.assign(process.env,prev);}
+});
+test('history record is scoped, deduplicated and excludes raw identifiers',async()=>{
+ let payload,url;const write=async(u,o)=>{url=new URL(u);payload=JSON.parse(o.body);return Response.json({});};
+ const row=await recordInbox({id:'wamid.fake1',recipient:'5521999999999',direction:'incoming',body:'Teste fictício',status:'received',at:'2026-12-03T12:00:00.000Z'},'token','fake-secret',write);
+ assert.match(url.pathname,/databases\/crm-whatsapp\/documents\/whatsapp-test-inbox$/);
+ assert.match(url.searchParams.get('documentId'),/^[a-f0-9]{64}$/);assert(!JSON.stringify(payload).includes('wamid.fake1'));assert.equal(payload.fields.environment.stringValue,'test');assert.equal(payload.fields.conversationId.stringValue,conversationId('fake-secret','5521999999999'));assert(!JSON.stringify(payload).includes('5521999999999'));
+ const duplicate=await recordInbox({id:'wamid.fake1',recipient:'5521999999999',direction:'incoming',body:'Teste fictício',status:'received',at:'2026-12-03T12:00:00.000Z'},'token','fake-secret',async()=>new Response(null,{status:409}));assert.equal(duplicate.created,false);assert.equal(duplicate.key,row.key);
+ await updateInbox(row.key,'accepted','token',async(u,o)=>{assert.equal(new URL(u).searchParams.get('updateMask.fieldPaths'),'status');assert.equal(JSON.parse(o.body).fields.status.stringValue,'accepted');return Response.json({});});
+});
+test('manual endpoint rejects see-only clients without dedicated key and invalid body',async()=>{
+ const prev={...process.env};Object.assign(process.env,{WHATSAPP_WEBHOOK_TEST_ENABLED:'true',WHATSAPP_TEST_INBOX_BRIDGE_KEY:'a'.repeat(64)});
+ try{
+ const request=(key,body)=>new Request('https://test.invalid/api/inbox',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':key},body:JSON.stringify(body)});
+ assert.equal((await receiver.fetch(request('b'.repeat(64),{}))).status,403);
+ assert.equal((await receiver.fetch(request('a'.repeat(64),{body:'CPF: 12345678900'}))).status,400);
+ }finally{for(const k of Object.keys(process.env))if(!(k in prev))delete process.env[k];Object.assign(process.env,prev);}
+});
+
+test('conversation IDs are stable, unique per client, and match historic handoff keys',async()=>{
+ const {createHmac}=await import('node:crypto');const secret='synthetic-secret';
+ const a='5521999999999',b='5521888888888';
+ const first=conversationId(secret,a),second=conversationId(secret,b);
+ assert.match(first,/^[a-f0-9]{64}$/);assert.notEqual(first,second);assert.equal(first,conversationId(secret,a));
+ assert.equal(first,createHmac('sha256',secret).update('human-handoff:').update(a).digest('hex'));
+ assert.throws(()=>conversationId(secret,'not-a-number'),/invalid_conversation_identity/);
+ let ids=[];
+ for(const [recipient,id] of [[a,'wamid.a'],[b,'wamid.b']])await recordInbox({recipient,id,direction:'incoming',body:'Fictício',status:'received',at:'2026-12-07T12:00:00Z'},'mock',secret,async(u,o)=>{ids.push(JSON.parse(o.body).fields.conversationId.stringValue);return Response.json({});});
+ assert.deepEqual(ids,[first,second]);
 });

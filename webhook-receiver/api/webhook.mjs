@@ -4,7 +4,7 @@
 import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
 import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,defaultOfficeHours,isBusinessHours as configuredBusinessHours,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
 
-import {inboundPreview,recordInbox} from '../lib/inbox.mjs';
+import {inboundPreview,recordInbox,conversationId} from '../lib/inbox.mjs';
 
 const project = 'studio-4254367347-1a796';
 const account = 'crm-whatsapp@studio-4254367347-1a796.iam.gserviceaccount.com';
@@ -84,7 +84,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies,
   const outside=candidate.outsideOffice===true;
   if(outside&&!candidate.confirmation)candidate={...candidate,body:office.notice,confirmable:false,intent:{human:!!candidate.intent?.human}};
   const intent=candidate.intent??{};
-  const key=createHmac('sha256',secret).update('human-handoff:').update(config.recipient).digest('hex');
+  const key=conversationId(secret,config.recipient);
   const event=createHmac('sha256',secret).update('human-handoff-event:').update(candidate.id).digest('hex');
   const collection='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs';
   const docUrl=collection+'/'+key;
@@ -176,7 +176,7 @@ function manualEchoCandidate(echo,config,now=Date.now()){
   return {id:echo.id,sentAt};
 }
 async function pauseFromManualEcho(candidate,config,accessToken,secret,expectedUid=null){
-  const key=createHmac('sha256',secret).update('human-handoff:').update(config.recipient).digest('hex');
+  const key=conversationId(secret,config.recipient);
   const event=createHmac('sha256',secret).update('manual-echo:').update(candidate.id).digest('hex');
   const collection='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs';
   const docUrl=collection+'/'+key;
@@ -270,7 +270,7 @@ async function sendTestReply(candidate,config,accessToken,secret) {
     if (response.ok && typeof result?.messages?.[0]?.id==='string') state='accepted';
     else state='rejected';
     console.info('[WhatsApp test] automated reply '+state+(code===null?'':' code='+code));
-    if(state==='accepted'){try{await recordInbox({id:candidate.id,direction:'automatic',body:candidate.historyBody??'[Resposta automática enviada]',status:'accepted',at:new Date().toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox automatic metadata unavailable');}}
+    if(state==='accepted'){try{await recordInbox({id:candidate.id,recipient:config.recipient,direction:'automatic',body:candidate.historyBody??'[Resposta automática enviada]',status:'accepted',at:new Date().toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox automatic metadata unavailable');}}
     if(state==='rejected')console.warn('[WhatsApp test] Meta send diagnostic '+JSON.stringify(metaSendDiagnostic(result,response.status)));
   } catch { console.warn('[WhatsApp test] automated reply outcome uncertain; no automatic retry'); }
   // Only technical outcome. No body, phone, message ID or API response is stored.
@@ -421,7 +421,7 @@ async function handler(request) {
   const replies=[];
   const outbound=replyConfig();const office=knowledge.officeHours??defaultOfficeHours();
   // Process manual app replies before inbound replies in a mixed batch.
-  try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate){await pauseFromManualEcho(candidate,outbound,accessToken,secret);try{await recordInbox({id:candidate.id,direction:'device',body:inboundPreview(echo),status:'received',at:new Date(candidate.sentAt).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox echo metadata unavailable');}}}}
+  try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate){await pauseFromManualEcho(candidate,outbound,accessToken,secret);try{await recordInbox({id:candidate.id,recipient:outbound.recipient,direction:'device',body:inboundPreview(echo),status:'received',at:new Date(candidate.sentAt).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox echo metadata unavailable');}}}}
   catch{console.warn('[WhatsApp test] manual echo persistence failed');return reply(503,'retry');}
   if(manualEchoes.length&&!testChanges.length)return reply(200,'ok');
   const intakeCounts=Object.create(null);
@@ -431,7 +431,7 @@ async function handler(request) {
         for (const message of change.value.messages) {
           messages++;
           if(outbound&&message?.from===outbound.recipient&&typeof message.id==='string'&&/^wamid\.[A-Za-z0-9_+=/-]{1,300}$/.test(message.id)&&typeof message.timestamp==='string'&&/^\d{10}$/.test(message.timestamp)){
-            try{await recordInbox({id:message.id,direction:'incoming',body:inboundPreview(message),status:'received',at:new Date(Number(message.timestamp)*1000).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox incoming metadata unavailable');}
+            try{await recordInbox({id:message.id,recipient:outbound.recipient,direction:'incoming',body:inboundPreview(message),status:'received',at:new Date(Number(message.timestamp)*1000).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox incoming metadata unavailable');}
           }
           const normalized=message?.type==='text'&&typeof message.text?.body==='string'?message.text.body.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/^teste\s*:\s*/,'').replace(/[.!?]+$/,'').trim():'';
           if(/^(?:sim,? resolveu minha duvida|sim,? esclareceu minha duvida)$/.test(normalized)){

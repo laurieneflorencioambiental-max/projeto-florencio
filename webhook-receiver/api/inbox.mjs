@@ -17,7 +17,7 @@ export default {async fetch(req){
  let token,marker;
  try{
   token=await getFirestoreToken();
-  marker=await recordInbox({id,direction:'manual',body:'TESTE: '+body,status:'claimed',at:new Date().toISOString()},token,secret);
+  marker=await recordInbox({id,recipient:cfg.recipient,direction:'manual',body:'TESTE: '+body,status:'claimed',at:new Date().toISOString()},token,secret);
   if(!marker.created)return respond(409,{status:'already_claimed'});
   if(!await pauseFromManualEcho({id:'crm-'+id,sentAt:Date.now()},cfg,token,secret,memberUid))throw Error('manual_echo_conflict');
  }catch(e){if(marker?.created){try{await updateInbox(marker.key,'rejected',token);}catch{}}return respond(e?.message==='manual_echo_forbidden'?403:503,{status:'not_sent'});}
@@ -29,3 +29,4 @@ export default {async fetch(req){
  try{await updateInbox(marker.key,status,token);}catch{}
  return respond(200,{status});
 }};
+
