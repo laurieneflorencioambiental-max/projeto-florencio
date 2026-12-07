@@ -89,3 +89,42 @@ test('customer confirmation requires accepted informational response, archives o
   assert.equal(await routeTestReply(confirm,config,'mock','secret',{}),null);assert.equal(archived,1);
  }finally{global.fetch=original;}
 });
+
+test('office hours use Brasília timezone and weekday boundaries',async()=>{
+ const {isBusinessHours}=await import('../api/webhook.mjs');
+ const at=s=>Date.parse(s);
+ for(const [stamp,expected] of [['2026-12-07T10:59:59Z',false],['2026-12-07T11:00:00Z',true],['2026-12-11T19:59:59Z',true],['2026-12-11T20:00:00Z',false],['2026-12-12T14:00:00Z',false],['2026-12-13T14:00:00Z',false]])assert.equal(isBusinessHours(at(stamp)),expected,stamp);
+});
+test('outside hours returns office notice, does not open a bot resolution and preserves human pause',async()=>{
+ const {OFFICE_NOTICE}=await import('../api/webhook.mjs');
+ const original=global.fetch;let doc=null,writes=0;
+ global.fetch=async(url,opts={})=>{
+  if(opts.method==='POST'||opts.method==='PATCH'){writes++;throw Error('unexpected write');}
+  return doc?Response.json(doc):new Response(null,{status:404});
+ };
+ try{
+  const question={id:'wamid.office',body:'approved hours',sector:'agendamento',intent:{info:true},confirmable:true,outsideOffice:true};
+  assert.equal(await routeTestReply(question,config,'mock','secret',{}),OFFICE_NOTICE);
+  assert.equal(writes,0);
+  doc={fields:{environment:sv('test'),status:sv('em_atendimento'),sector:sv('agendamento')},updateTime:'v1'};
+  assert.equal(await routeTestReply(question,config,'mock','secret',{}),null);
+  assert.equal(writes,0);
+ }finally{global.fetch=original;}
+});
+
+test('explicit human request after hours queues without counting a resolution',async()=>{
+ const {OFFICE_HANDOFF}=await import('../api/webhook.mjs');
+ const original=global.fetch;let doc=null;
+ global.fetch=async(url,opts={})=>{
+  const u=new URL(url);
+  if(u.pathname.includes('whatsapp-test-human-handoffs')&&opts.method==='POST'){doc={fields:JSON.parse(opts.body).fields,updateTime:'v1'};return Response.json(doc);}
+  if(u.pathname.includes('whatsapp-test-human-handoffs')&&doc)return Response.json(doc);
+  return new Response(null,{status:404});
+ };
+ try{
+  const request={id:'wamid.afterhours',body:'handoff',sector:'agendamento',intent:{human:true},outsideOffice:true};
+  assert.equal(await routeTestReply(request,config,'mock','secret',{}),OFFICE_HANDOFF);
+  assert.equal(doc.fields.status.stringValue,'pendente');assert.equal(doc.fields.metricsVersion.integerValue,'1');
+  assert.equal(await routeTestReply({...request,id:'wamid.afterhours2'},config,'mock','secret',{}),null);
+ }finally{global.fetch=original;}
+});
