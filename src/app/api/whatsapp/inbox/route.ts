@@ -24,17 +24,29 @@ type Doc={name?:string;fields?:Record<string,Field>};
 export async function GET(req:NextRequest){
  try{
   const auth=await authorize(req,false),{project,token}=await getTestStorageContext();
+  const conversationId=auth.active?.id;
+  if(!conversationId||!/^[a-f0-9]{64}$/.test(conversationId))return reply(200,{messages:[],hasMore:false,transfer:null});
   const url=new URL('https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/whatsapp-test-inbox');
   url.searchParams.set('pageSize','100');url.searchParams.set('orderBy','createdAt desc');
-  const response=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
-  if(!response.ok)throw Error('STORAGE');const data=await response.json();
-  const messages=(Array.isArray(data.documents)?data.documents:[]).flatMap((doc:Doc)=>{
-   const f=doc.fields??{},id=doc.name?.split('/').pop()??'',at=f.createdAt?.timestampValue??'',direction=f.direction?.stringValue??'',status=f.status?.stringValue??'',body=f.body?.stringValue??'';
-   if(!/^[a-f0-9]{64}$/.test(id)||f.environment?.stringValue!=='test'||f.conversation?.stringValue!=='test-recipient'||!['incoming','automatic','manual','device'].includes(direction)||!['received','accepted','claimed','rejected','uncertain'].includes(status)||!Number.isFinite(Date.parse(at))||body.length>8000||(auth.since!==null&&Date.parse(at)<auth.since))return [];
-   return [{id,at,direction,status,body}];
-  });
+  const messages:{id:string;at:string;direction:string;status:string;body:string}[]=[];
+  let pageToken:string|undefined,hasMore=false;
+  // Keep the legacy collection and chronological ordering; never assign unidentified records to a conversation.
+  for(let page=0;page<10;page++){
+   if(pageToken)url.searchParams.set('pageToken',pageToken);
+   const response=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!response.ok)throw Error('STORAGE');const data=await response.json();
+   const matching=(Array.isArray(data.documents)?data.documents:[]).flatMap((doc:Doc)=>{
+    const f=doc.fields??{},id=doc.name?.split('/').pop()??'',at=f.createdAt?.timestampValue??'',direction=f.direction?.stringValue??'',status=f.status?.stringValue??'',body=f.body?.stringValue??'';
+    if(f.conversationId?.stringValue!==conversationId||!/^[a-f0-9]{64}$/.test(id)||f.environment?.stringValue!=='test'||f.conversation?.stringValue!=='test-recipient'||!['incoming','automatic','manual','device'].includes(direction)||!['received','accepted','claimed','rejected','uncertain'].includes(status)||!Number.isFinite(Date.parse(at))||body.length>8000||(auth.since!==null&&Date.parse(at)<auth.since))return [];
+    return [{id,at,direction,status,body}];
+   });
+   messages.push(...matching);
+   pageToken=typeof data.nextPageToken==='string'&&data.nextPageToken?data.nextPageToken:undefined;
+   hasMore=messages.length>100||!!pageToken;
+   if(messages.length>=100||!pageToken)break;
+  }
   const active=auth.active,available=active?(await getTeamMembers()).members.filter(m=>m.availability==='available').map(m=>({uid:m.uid,label:m.label,sectors:m.sectors})):[];
-  return reply(200,{messages:messages.reverse(),hasMore:typeof data.nextPageToken==='string'&&!!data.nextPageToken,transfer:active?{id:active.id,sector:active.sector,assignee:active.assignee,assigneeUid:active.assigneeUid,updatedAt:active.updatedAt,targets:available}:null});
+  return reply(200,{messages:messages.slice(0,100).reverse(),hasMore,transfer:active?{id:active.id,sector:active.sector,assignee:active.assignee,assigneeUid:active.assigneeUid,updatedAt:active.updatedAt,targets:available}:null});
  }catch(e){return fail(e);}
 }
 export async function POST(req:NextRequest){
