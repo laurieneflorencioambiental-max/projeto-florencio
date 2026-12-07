@@ -104,7 +104,7 @@ async function main(){
  const managerList=await (await inboxGet(manager)).json();assert.deepEqual(managerList.conversations.map(h=>h.id),[id1,id2]);
  const financeList=await (await inboxGet(finance)).json();assert.deepEqual(financeList.conversations.map(h=>h.id),[id1]);
  const second=await (await selectedHistory(manager,id2)).json();assert.equal(second.selectedId,id2);assert.deepEqual(second.messages.map(m=>m.body),['Outra conversa']);
- const first=await (await selectedHistory(manager,id1)).json();assert.deepEqual(first.messages.map(m=>m.body),['Histórico fictício']);
+ const firstHistory=await (await selectedHistory(manager,id1)).json();assert.deepEqual(firstHistory.messages.map(m=>m.body),['Histórico fictício']);
  assert.equal((await selectedHistory(finance,id2)).status,403);
  assert.equal((await selectedHistory(appointments,id1)).status,403);
  records.delete(id2);
