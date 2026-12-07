@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {fictionalText,inboundPreview,recordInbox,updateInbox,conversationId} from '../lib/inbox.mjs';
-import {default as receiver} from '../api/inbox.mjs';
+import {default as receiver} from '../api/inbox-v2.mjs';
 test('history opt-in and content guards',()=>{
  assert.equal(inboundPreview({type:'text',text:{body:'TESTE: Olá, empresa fictícia'}}),'Olá, empresa fictícia');
  assert.match(inboundPreview({type:'text',text:{body:'Mensagem sem marcador'}}),/não armazenado/);
@@ -26,8 +26,10 @@ test('manual send claims once, pauses only allowed test recipient and keeps Meta
   if(opts.method==='PATCH'){paused=true;return Response.json({});}
   return Response.json({updateTime:'fixture-version',fields:{environment:sv('test'),status:sv('pendente'),sector:sv('agendamento'),assigneeUid:sv('fake2'),assignee:sv('Teste 02')}});
  };
- const request=()=>new Request('https://test.invalid/api/inbox',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':'a'.repeat(64)},body:JSON.stringify({body:'Olá, teste interno.',id:'12345678-1234-4123-8123-123456789abc',memberUid:'fake2'})});
+ const request=()=>new Request('https://test.invalid/api/inbox',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':'a'.repeat(64)},body:JSON.stringify({body:'Olá, teste interno.',id:'12345678-1234-4123-8123-123456789abc',memberUid:'fake2',conversationId:conversationId('fixture','5521999999999')})});
  try{
+  const wrong=new Request('https://test.invalid/api/inbox-v2',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':'a'.repeat(64)},body:JSON.stringify({body:'Texto fictício',id:'12345678-1234-4123-8123-123456789abc',memberUid:'fake2',conversationId:conversationId('fixture','5521888888888')})});
+  assert.equal((await receiver.fetch(wrong)).status,403);assert.equal(sends,0);assert.equal(claimed,false);assert.equal(paused,false);
   assert.equal((await (await receiver.fetch(request())).json()).status,'accepted');assert.equal(sends,1);assert.equal(saved,'accepted');
   assert.equal((await receiver.fetch(request())).status,409);assert.equal(sends,1);
  }finally{global.fetch=old;for(const k of Object.keys(process.env))if(!(k in prev))delete process.env[k];Object.assign(process.env,prev);}
