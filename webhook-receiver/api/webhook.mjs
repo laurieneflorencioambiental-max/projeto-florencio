@@ -78,13 +78,13 @@ function replyCandidate(message,body,config,now=Date.now()) {
   if (elapsed<0 || elapsed>=24*60*60*1000) return null;
   return {id:message.id,body};
 }
-const OFFICE_NOTICE='Olá! No momento estamos fora do horário de atendimento do Grupo Florêncio. Nosso expediente é de segunda a sexta-feira, das 8h às 17h (horário de Brasília). Você pode entrar em contato novamente durante esse período.';
-const OFFICE_HANDOFF='Recebemos sua solicitação de atendimento humano. Nosso expediente é de segunda a sexta-feira, das 8h às 17h (horário de Brasília). Sua solicitação ficou na fila para a equipe.';
+const OFFICE_NOTICE='Olá! No momento estamos fora do horário de atendimento do Grupo Florêncio. Nosso expediente é de segunda a quinta-feira, das 8h às 17h, e às sextas-feiras, das 8h às 16h (horário de Brasília). Você pode entrar em contato novamente durante esse período.';
+const OFFICE_HANDOFF='Recebemos sua solicitação de atendimento humano. Nosso expediente é de segunda a quinta-feira, das 8h às 17h, e às sextas-feiras, das 8h às 16h (horário de Brasília). Sua solicitação ficou na fila para a equipe.';
 function isBusinessHours(now=Date.now()){
  const date=new Date(now);if(!Number.isFinite(date.getTime()))return false;
  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(date);
  const weekday=parts.find(p=>p.type==='weekday')?.value,hour=Number(parts.find(p=>p.type==='hour')?.value);
- return ['Mon','Tue','Wed','Thu','Fri'].includes(weekday)&&hour>=8&&hour<17;
+ return ['Mon','Tue','Wed','Thu','Fri'].includes(weekday)&&hour>=8&&hour<(weekday==="Fri"?16:17);
 }
 // Per-test-recipient coordination state, not conversation history.
 // The document key is an HMAC; never persist a phone, text, or message identifier.

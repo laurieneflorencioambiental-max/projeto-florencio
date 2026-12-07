@@ -93,7 +93,7 @@ test('customer confirmation requires accepted informational response, archives o
 test('office hours use Brasília timezone and weekday boundaries',async()=>{
  const {isBusinessHours}=await import('../api/webhook.mjs');
  const at=s=>Date.parse(s);
- for(const [stamp,expected] of [['2026-12-07T10:59:59Z',false],['2026-12-07T11:00:00Z',true],['2026-12-11T19:59:59Z',true],['2026-12-11T20:00:00Z',false],['2026-12-12T14:00:00Z',false],['2026-12-13T14:00:00Z',false]])assert.equal(isBusinessHours(at(stamp)),expected,stamp);
+ for(const [stamp,expected] of [['2026-12-07T10:59:59Z',false],['2026-12-07T11:00:00Z',true],['2026-12-10T19:59:59Z',true],['2026-12-10T20:00:00Z',false],['2026-12-11T10:59:59Z',false],['2026-12-11T11:00:00Z',true],['2026-12-11T18:59:59Z',true],['2026-12-11T19:00:00Z',false],['2026-12-11T20:00:00Z',false],['2026-12-12T14:00:00Z',false],['2026-12-13T14:00:00Z',false]])assert.equal(isBusinessHours(at(stamp)),expected,stamp);
 });
 test('outside hours returns office notice, does not open a bot resolution and preserves human pause',async()=>{
  const {OFFICE_NOTICE}=await import('../api/webhook.mjs');
