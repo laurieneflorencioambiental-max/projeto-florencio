@@ -54,8 +54,20 @@ export async function GET(req:NextRequest){
  }catch(e){return fail(e);}
 }
 export async function POST(req:NextRequest){
- // Manual sending remains disabled until the receiver verifies the selected destination.
- try{await authorize(req,true);return reply(503,{status:'disabled'});}catch(e){return fail(e);}
+ try{
+  const auth=await authorize(req,true),selected=new URL(req.url).searchParams.get('conversationId');
+  if(!selected||!auth.active||auth.active.id!==selected)return reply(403,{status:'forbidden'});
+  if(!req.headers.get('content-type')?.startsWith('application/json'))return reply(400,{status:'invalid'});
+  const raw=await req.text();if(raw.length>4096)return reply(400,{status:'invalid'});
+  let body;try{body=JSON.parse(raw);}catch{return reply(400,{status:'invalid'});}
+  if(!body||typeof body.body!=='string'||!body.body.trim()||body.body.length>500||typeof body.id!=='string'||!/^[a-f0-9-]{36}$/.test(body.id)||Object.keys(body).some(k=>!['id','body'].includes(k)))return reply(400,{status:'invalid'});
+  const key=process.env.WHATSAPP_TEST_INBOX_BRIDGE_KEY;
+  if(!key||!/^[a-f0-9]{64}$/.test(key))throw Error('DISABLED');
+  const response=await fetch('https://crm-florencio-whatsapp-teste.vercel.app/api/inbox-v2',{method:'POST',headers:{'Content-Type':'application/json','x-inbox-key':key},body:JSON.stringify({id:body.id,body:body.body,conversationId:selected,memberUid:auth.manager?null:auth.uid}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+  const result=await response.json();
+  if(!['accepted','rejected','uncertain','invalid','forbidden','not_sent','already_claimed','disabled'].includes(result.status))throw Error('BRIDGE');
+  return reply(response.status,{status:result.status});
+ }catch(e){return fail(e);}
 }
 
 export async function PATCH(req:NextRequest){
