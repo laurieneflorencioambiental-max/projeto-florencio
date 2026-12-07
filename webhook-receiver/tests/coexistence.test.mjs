@@ -91,12 +91,12 @@ test('customer confirmation requires accepted informational response, archives o
 });
 
 test('office hours use Brasília timezone and weekday boundaries',async()=>{
- const {isBusinessHours}=await import('../api/webhook.mjs');
+ const {isBusinessHours,defaultOfficeHours}=await import('../lib/training.mjs');
  const at=s=>Date.parse(s);
- for(const [stamp,expected] of [['2026-12-07T10:59:59Z',false],['2026-12-07T11:00:00Z',true],['2026-12-10T19:59:59Z',true],['2026-12-10T20:00:00Z',false],['2026-12-11T10:59:59Z',false],['2026-12-11T11:00:00Z',true],['2026-12-11T18:59:59Z',true],['2026-12-11T19:00:00Z',false],['2026-12-11T20:00:00Z',false],['2026-12-12T14:00:00Z',false],['2026-12-13T14:00:00Z',false]])assert.equal(isBusinessHours(at(stamp)),expected,stamp);
+ for(const [stamp,expected] of [['2026-12-07T10:59:59Z',false],['2026-12-07T11:00:00Z',true],['2026-12-10T19:59:59Z',true],['2026-12-10T20:00:00Z',false],['2026-12-11T10:59:59Z',false],['2026-12-11T11:00:00Z',true],['2026-12-11T18:59:59Z',true],['2026-12-11T19:00:00Z',false],['2026-12-11T20:00:00Z',false],['2026-12-12T14:00:00Z',false],['2026-12-13T14:00:00Z',false]])assert.equal(isBusinessHours(defaultOfficeHours(),at(stamp)),expected,stamp);
 });
 test('outside hours returns office notice, does not open a bot resolution and preserves human pause',async()=>{
- const {OFFICE_NOTICE}=await import('../api/webhook.mjs');
+ const {defaultOfficeHours}=await import('../lib/training.mjs');const OFFICE_NOTICE=defaultOfficeHours().notice;
  const original=global.fetch;let doc=null,writes=0;
  global.fetch=async(url,opts={})=>{
   if(opts.method==='POST'||opts.method==='PATCH'){writes++;throw Error('unexpected write');}
@@ -113,7 +113,7 @@ test('outside hours returns office notice, does not open a bot resolution and pr
 });
 
 test('explicit human request after hours queues without counting a resolution',async()=>{
- const {OFFICE_HANDOFF}=await import('../api/webhook.mjs');
+ const {defaultOfficeHours}=await import('../lib/training.mjs');const OFFICE_HANDOFF=defaultOfficeHours().handoff;
  const original=global.fetch;let doc=null;
  global.fetch=async(url,opts={})=>{
   const u=new URL(url);
@@ -127,4 +127,19 @@ test('explicit human request after hours queues without counting a resolution',a
   assert.equal(doc.fields.status.stringValue,'pendente');assert.equal(doc.fields.metricsVersion.integerValue,'1');
   assert.equal(await routeTestReply({...request,id:'wamid.afterhours2'},config,'mock','secret',{}),null);
  }finally{global.fetch=original;}
+});
+
+test('CRM office configuration migrates old knowledge, validates changes and supplies actual notice',async()=>{
+ const {defaultKnowledge,defaultOfficeHours,validateKnowledge,isBusinessHours}=await import('../lib/training.mjs');
+ const old=defaultKnowledge();delete old.officeHours;
+ assert.deepEqual(validateKnowledge(old).officeHours,defaultOfficeHours());
+ const custom=defaultKnowledge();custom.officeHours.days.Fri={open:'09:30',close:'15:15'};custom.officeHours.notice='Aviso fictício configurado no CRM';
+ const clean=validateKnowledge(custom).officeHours;
+ assert.equal(isBusinessHours(clean,Date.parse('2026-12-11T12:29:59Z')),false);
+ assert.equal(isBusinessHours(clean,Date.parse('2026-12-11T12:30:00Z')),true);
+ assert.equal(isBusinessHours(clean,Date.parse('2026-12-11T18:15:00Z')),false);
+ assert.equal(isBusinessHours({...clean,enabled:false},Date.parse('2026-12-12T03:00:00Z')),true);
+ assert.throws(()=>validateKnowledge({...custom,officeHours:{...clean,days:{...clean.days,Fri:{open:'17:00',close:'08:00'}}}}),/INVALID_KNOWLEDGE/);
+ const original=global.fetch;global.fetch=async()=>new Response(null,{status:404});
+ try{assert.equal(await routeTestReply({id:'wamid.customoffice',sector:'agendamento',outsideOffice:true,body:'ignored'},config,'mock','secret',{},clean),clean.notice);}finally{global.fetch=original;}
 });

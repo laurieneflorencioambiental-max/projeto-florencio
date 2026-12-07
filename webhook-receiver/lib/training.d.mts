@@ -1,7 +1,11 @@
 export type Sector = 'agendamento'|'documentos'|'comercial'|'financeiro'|'area_tecnica'|'central_relacionamento';
 export type RuleEntry = {id:string;title:string;keywords:string[];synonyms?:string[];response:string;enabled:boolean};
 export type SystemReplies = {asoForm:string;serviceInfo:string;addressReply:string;handoffReply:string};
-export type Knowledge = {schemaVersion:1;context:string;systemReplies:SystemReplies;systemKeywords?:Partial<Record<keyof SystemReplies,string[]>>;systemSectors?:Partial<Record<keyof SystemReplies,Sector>>;sectors:Record<Sector,{context:string;entries:RuleEntry[]}>};
+export type OfficeDay='Mon'|'Tue'|'Wed'|'Thu'|'Fri'|'Sat'|'Sun';
+export type OfficeHours={enabled:boolean;days:Record<OfficeDay,{open:string;close:string}|null>;notice:string;handoff:string};
+export function defaultOfficeHours():OfficeHours;
+export function isBusinessHours(office:OfficeHours,now?:number):boolean;
+export type Knowledge = {schemaVersion:1;context:string;officeHours?:OfficeHours;systemReplies:SystemReplies;systemKeywords?:Partial<Record<keyof SystemReplies,string[]>>;systemSectors?:Partial<Record<keyof SystemReplies,Sector>>;sectors:Record<Sector,{context:string;entries:RuleEntry[]}>};
 export type ConversationState = 'new'|'address_answered'|'human_active';
 export type Simulation = {sector:Sector;body:string|null;source:string;entryId?:string;title?:string;nextState:ConversationState};
 export const SECTORS:Sector[];

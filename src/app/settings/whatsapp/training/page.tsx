@@ -3,8 +3,8 @@ import {useEffect,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import {useAuth,useUser} from '@/firebase';
 import {signInWithEmailAndPassword,signOut} from 'firebase/auth';
-import {systemSector} from '../../../../../webhook-receiver/lib/training.mjs';
-import type {Knowledge,RuleEntry,Sector,ConversationState,Simulation,SystemReplies} from '../../../../../webhook-receiver/lib/training.mjs';
+import {systemSector,defaultOfficeHours} from '../../../../../webhook-receiver/lib/training.mjs';
+import type {Knowledge,RuleEntry,Sector,ConversationState,Simulation,SystemReplies,OfficeHours,OfficeDay} from '../../../../../webhook-receiver/lib/training.mjs';
 import type {KnowledgeVersion} from '@/lib/whatsapp/training-storage.server';
 
 const labels:Record<Sector,string>={agendamento:'Agendamento',documentos:'Documentação',comercial:'Comercial',financeiro:'Financeiro',area_tecnica:'Área técnica',central_relacionamento:'Central de relacionamento'};
@@ -15,7 +15,8 @@ const field='w-full rounded-md border bg-background px-3 py-2 text-sm';
 const button='rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50';
 const primary=button+' bg-primary text-primary-foreground';
 const endpoint='/api/whatsapp/training';
-type Tab='contexto'|'setores'|'respostas';
+type Tab='contexto'|'setores'|'respostas'|'expediente';
+const officeDays:Record<OfficeDay,string>={Mon:'Segunda-feira',Tue:'Terça-feira',Wed:'Quarta-feira',Thu:'Quinta-feira',Fri:'Sexta-feira',Sat:'Sábado',Sun:'Domingo'};
 type Target={kind:'custom';sector:Sector;id:string}|{kind:'standard';key:keyof SystemReplies};
 const targetId=(target:Target)=>target.kind==='custom'?target.id:target.key;
 const terms=(values:string[])=>values.map(value=>value.trim()).filter(Boolean);
@@ -88,6 +89,8 @@ export default function TrainingPage(){
     try{await signInWithEmailAndPassword(auth,String(values.get('email')??'').trim(),String(values.get('password')??''));form.reset();}
     catch{setAuthMessage('Não foi possível entrar. Confira suas credenciais.');}finally{setBusy(false);}}
   async function logout(){if(!auth||busy)return;setBusy(true);try{await signOut(auth);}finally{setBusy(false);}}
+  function updateOffice(values:Partial<OfficeHours>){setKnowledge(prev=>prev?{...prev,officeHours:{...(prev.officeHours??defaultOfficeHours()),...values}}:prev);}
+  function updateOfficeDay(day:OfficeDay,value:OfficeHours['days'][OfficeDay]){setKnowledge(prev=>{if(!prev)return prev;const office=prev.officeHours??defaultOfficeHours();return {...prev,officeHours:{...office,days:{...office.days,[day]:value}}};});}
   function updateSector(values:Partial<Knowledge['sectors'][Sector]>){setKnowledge(prev=>prev?{...prev,sectors:{...prev.sectors,[sector]:{...prev.sectors[sector],...values}}}:prev);}
   function updateEntry(owner:Sector,id:string,value:Partial<RuleEntry>){
     setRuleStatus(prev=>({...prev,[id]:''}));
@@ -214,7 +217,8 @@ export default function TrainingPage(){
       {message&&<p role="status" className="rounded-md border p-3 text-sm">{message}</p>}
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         <section className="rounded-lg border p-4 sm:p-5 space-y-4" aria-label="Editor de conhecimento"><fieldset disabled={busy} className="min-w-0 space-y-4">
-          <div className="flex flex-wrap gap-2 border-b pb-3">{([['contexto','Contexto geral'],['setores','Contexto por setor'],['respostas','Respostas padrão']] as [Tab,string][]).map(([id,label])=><button key={id} aria-pressed={tab===id} className={tab===id?primary:button} onClick={()=>setTab(id)}>{label}</button>)}</div>
+          <div className="flex flex-wrap gap-2 border-b pb-3">{([['contexto','Contexto geral'],['setores','Contexto por setor'],['respostas','Respostas padrão'],['expediente','Horário de atendimento']] as [Tab,string][]).map(([id,label])=><button key={id} aria-pressed={tab===id} className={tab===id?primary:button} onClick={()=>setTab(id)}>{label}</button>)}</div>
+          {tab==='expediente'&&(()=>{const office=knowledge.officeHours??defaultOfficeHours();return <div className="space-y-4"><h2 className="text-lg font-semibold">Horário de atendimento</h2><p className="text-sm text-muted-foreground">Horário de Brasília. Configure os dias e as mensagens. O bot utiliza somente a versão ativa; salve o rascunho e clique em Ativar nos testes. O horário da Medicina do Trabalho não muda.</p><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={office.enabled} onChange={e=>updateOffice({enabled:e.target.checked})}/>Restringir respostas automáticas ao expediente</label><div className="space-y-2">{(Object.keys(officeDays) as OfficeDay[]).map(day=>{const d=office.days[day];return <div key={day} className="grid grid-cols-[1fr_1fr_1fr] gap-2 items-end border-b pb-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={d!==null} onChange={e=>updateOfficeDay(day,e.target.checked?{open:'08:00',close:'17:00'}:null)}/>{officeDays[day]}</label><label className="text-xs">Abertura<input aria-label={'Abertura '+officeDays[day]} className={field} type="time" disabled={!d} value={d?.open??''} onChange={e=>d&&updateOfficeDay(day,{...d,open:e.target.value})}/></label><label className="text-xs">Fechamento<input aria-label={'Fechamento '+officeDays[day]} className={field} type="time" disabled={!d} value={d?.close??''} onChange={e=>d&&updateOfficeDay(day,{...d,close:e.target.value})}/></label></div>})}</div><label className="block space-y-1 text-sm">Mensagem fora do expediente<textarea className={field} rows={5} maxLength={1900} value={office.notice} onChange={e=>updateOffice({notice:e.target.value})}/></label><label className="block space-y-1 text-sm">Mensagem ao solicitar atendente fora do expediente<textarea className={field} rows={5} maxLength={1900} value={office.handoff} onChange={e=>updateOffice({handoff:e.target.value})}/></label><p className="text-xs text-muted-foreground">Quando a restrição estiver desligada, o bot volta a responder normalmente a qualquer hora, respeitando a pausa para atendentes.</p></div>})()}
           {tab==='contexto'&&<div className="space-y-3"><h2 className="text-lg font-semibold">Instruções da empresa</h2><p className="text-sm text-muted-foreground">Contexto interno para documentar políticas, tom e limites. Nesta versão baseada em regras, orientações livres são registradas para consulta; para alterar uma resposta real, use a aba Respostas padrão.</p><label className="block space-y-1 text-sm">Contexto geral<textarea rows={11} className={field} value={knowledge.context} maxLength={8000} onChange={e=>setKnowledge({...knowledge,context:e.target.value})}/></label></div>}
           {tab==='setores'&&<div className="space-y-4">
             <h2 className="text-lg font-semibold">Contexto por setor</h2>
@@ -276,3 +280,4 @@ export default function TrainingPage(){
     </>}
   </main>;
 }
+

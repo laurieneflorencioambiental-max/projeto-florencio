@@ -196,15 +196,34 @@ const sectorDefaults={
   area_tecnica:'PGR, PCMSO, LTCAT, eSocial, SST e treinamentos.',
   central_relacionamento:'Triagem, dúvidas sem categoria definida e atendimento humano.'
 };
+const officeDayKeys=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+export function defaultOfficeHours(){
+ return {enabled:true,days:Object.fromEntries(officeDayKeys.map(day=>[day,day==='Sat'||day==='Sun'?null:{open:'08:00',close:day==='Fri'?'16:00':'17:00'}])),notice:'Olá! No momento estamos fora do horário de atendimento do Grupo Florêncio. Nosso expediente é de segunda a quinta-feira, das 8h às 17h, e às sextas-feiras, das 8h às 16h (horário de Brasília). Você pode entrar em contato novamente durante esse período.',handoff:'Recebemos sua solicitação de atendimento humano. Nosso expediente é de segunda a quinta-feira, das 8h às 17h, e às sextas-feiras, das 8h às 16h (horário de Brasília). Sua solicitação ficou na fila para a equipe.'};
+}
+export function isBusinessHours(office,now=Date.now()){
+ if(!office.enabled)return true;
+ const date=new Date(now);if(!Number.isFinite(date.getTime()))return false;
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
+ const weekday=parts.find(p=>p.type==='weekday')?.value,time=parts.find(p=>p.type==='hour')?.value+':'+parts.find(p=>p.type==='minute')?.value,day=office.days[weekday];
+ return !!day&&time>=day.open&&time<day.close;
+}
+function validateOfficeHours(value){
+ if(value===undefined)return defaultOfficeHours();
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==4||typeof value.enabled!=='boolean'||!value.days||typeof value.days!=='object'||Array.isArray(value.days)||Object.keys(value.days).length!==7||!plain(value.notice,1900,true)||!plain(value.handoff,1900,true))throw Error('INVALID_KNOWLEDGE');
+ const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+ const days={};
+ for(const day of officeDayKeys){const v=value.days[day];if(v===null){days[day]=null;continue;}if(!v||typeof v!=='object'||Object.keys(v).length!==2||typeof v.open!=='string'||typeof v.close!=='string'||!time.test(v.open)||!time.test(v.close)||v.open>=v.close)throw Error('INVALID_KNOWLEDGE');days[day]={open:v.open,close:v.close};}
+ return {enabled:value.enabled,days,notice:value.notice.trim(),handoff:value.handoff.trim()};
+}
 function defaultKnowledge() {
-  return {schemaVersion:1,context:DEFAULT_CONTEXT,systemReplies:{...DEFAULT_SYSTEM_REPLIES},
+  return {schemaVersion:1,context:DEFAULT_CONTEXT,officeHours:defaultOfficeHours(),systemReplies:{...DEFAULT_SYSTEM_REPLIES},
     sectors:Object.fromEntries(SECTORS.map(id=>[id,{context:sectorDefaults[id],entries:[]}]))};
 }
 const plain=(v,max,required=false)=>typeof v==='string' && v.length<=max && (!required||v.trim().length>0);
 function validateKnowledge(value) {
   if(!value||typeof value!=='object'||Array.isArray(value)||value.schemaVersion!==1||
     !plain(value.context,8000)||!value.systemReplies||!value.sectors) throw Error('INVALID_KNOWLEDGE');
-  if(Object.keys(value).some(k=>!['schemaVersion','context','systemReplies','sectors','systemKeywords','systemSectors'].includes(k))) throw Error('INVALID_KNOWLEDGE');
+  if(Object.keys(value).some(k=>!['schemaVersion','context','systemReplies','sectors','systemKeywords','systemSectors','officeHours'].includes(k))) throw Error('INVALID_KNOWLEDGE');
   if(Object.keys(value.systemReplies).length!==4||Object.keys(value.sectors).length!==SECTORS.length)throw Error('INVALID_KNOWLEDGE');
   const systemReplies={};
   for(const key of Object.keys(DEFAULT_SYSTEM_REPLIES)){
@@ -243,7 +262,7 @@ function validateKnowledge(value) {
     });
     sectors[sector]={context:input.context.trim(),entries};
   }
-  const clean={schemaVersion:1,context:value.context.trim(),systemReplies,sectors,...(value.systemKeywords!==undefined?{systemKeywords}:{}),...(value.systemSectors!==undefined?{systemSectors}:{})};
+  const clean={schemaVersion:1,context:value.context.trim(),officeHours:validateOfficeHours(value.officeHours),systemReplies,sectors,...(value.systemKeywords!==undefined?{systemKeywords}:{}),...(value.systemSectors!==undefined?{systemSectors}:{})};
   if(JSON.stringify(clean).length>180000)throw Error('INVALID_KNOWLEDGE');
   return clean;
 }
@@ -378,3 +397,4 @@ export function pendingTeamNotice(items,previousKeys){
   const keys=new Set(items.filter(item=>item.status==='pendente').map(item=>item.id+':'+item.createdAt));
   return {keys,count:keys.size,hasNew:[...keys].some(key=>!previousKeys.has(key))};
 }
+

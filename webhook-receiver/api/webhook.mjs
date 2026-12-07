@@ -2,7 +2,7 @@
 // Deploy only this directory as a separate public service, never the CRM.
 // Configuration is server-only. No message bodies, contacts or secrets are retained.
 import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
-import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
+import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,defaultOfficeHours,isBusinessHours as configuredBusinessHours,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
 
 import {inboundPreview,recordInbox} from '../lib/inbox.mjs';
 
@@ -78,19 +78,11 @@ function replyCandidate(message,body,config,now=Date.now()) {
   if (elapsed<0 || elapsed>=24*60*60*1000) return null;
   return {id:message.id,body};
 }
-const OFFICE_NOTICE='Olá! No momento estamos fora do horário de atendimento do Grupo Florêncio. Nosso expediente é de segunda a quinta-feira, das 8h às 17h, e às sextas-feiras, das 8h às 16h (horário de Brasília). Você pode entrar em contato novamente durante esse período.';
-const OFFICE_HANDOFF='Recebemos sua solicitação de atendimento humano. Nosso expediente é de segunda a quinta-feira, das 8h às 17h, e às sextas-feiras, das 8h às 16h (horário de Brasília). Sua solicitação ficou na fila para a equipe.';
-function isBusinessHours(now=Date.now()){
- const date=new Date(now);if(!Number.isFinite(date.getTime()))return false;
- const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(date);
- const weekday=parts.find(p=>p.type==='weekday')?.value,hour=Number(parts.find(p=>p.type==='hour')?.value);
- return ['Mon','Tue','Wed','Thu','Fri'].includes(weekday)&&hour>=8&&hour<(weekday==="Fri"?16:17);
-}
 // Per-test-recipient coordination state, not conversation history.
 // The document key is an HMAC; never persist a phone, text, or message identifier.
-async function routeTestReply(candidate,config,accessToken,secret,systemReplies) {
+async function routeTestReply(candidate,config,accessToken,secret,systemReplies,office=defaultOfficeHours()) {
   const outside=candidate.outsideOffice===true;
-  if(outside&&!candidate.confirmation)candidate={...candidate,body:OFFICE_NOTICE,confirmable:false,intent:{human:!!candidate.intent?.human}};
+  if(outside&&!candidate.confirmation)candidate={...candidate,body:office.notice,confirmable:false,intent:{human:!!candidate.intent?.human}};
   const intent=candidate.intent??{};
   const key=createHmac('sha256',secret).update('human-handoff:').update(config.recipient).digest('hex');
   const event=createHmac('sha256',secret).update('human-handoff-event:').update(candidate.id).digest('hex');
@@ -105,7 +97,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     const status=f.status?.stringValue;
     if(doc && (f.environment?.stringValue!=='test' || !['endereco_informado','bot_awaiting','bot_confirmed','pendente','em_atendimento','resolvido'].includes(status) || typeof doc.updateTime!=='string')) throw new Error('handoff_invalid');
     if(status==='pendente'||status==='em_atendimento'){
-      return status==='pendente' && f.lastEventDigest?.stringValue===event?(outside?OFFICE_HANDOFF:systemReplies.handoffReply):null;
+      return status==='pendente' && f.lastEventDigest?.stringValue===event?(outside?office.handoff:systemReplies.handoffReply):null;
     }
     if(candidate.confirmation){
       if(status!=='bot_awaiting'||!/^([a-f0-9]{64})$/.test(f.botReplyDigest?.stringValue??''))return null;
@@ -124,7 +116,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
       if([409,412].includes(saved.status))continue;
       if(!saved.ok)throw Error('bot_resolution_failed');
       console.info('[WhatsApp test] customer confirmed bot resolution');
-      return outside?OFFICE_NOTICE:'Obrigado pela confirmação!';
+      return outside?office.notice:'Obrigado pela confirmação!';
     }
     if(candidate.confirmable){const digest=createHmac('sha256',secret).update('reply:').update(candidate.id).digest('hex');const prior=await fetch(collection.replace('whatsapp-test-human-handoffs','whatsapp-test-reply-attempts')+'/'+digest,{headers:auth,redirect:'error',signal:AbortSignal.timeout(8000)});if(prior.ok)return null;if(prior.status!==404)throw Error('reply_marker_read_failed');}
     const last=Date.parse(f.lastAddressAt?.timestampValue??'');
@@ -168,7 +160,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies)
     if([409,412].includes(write.status)) continue;
     if(!write.ok) throw new Error('handoff_write_failed');
     if(escalate) console.info('[WhatsApp test] human handoff queued');
-    return escalate?(outside?OFFICE_HANDOFF:systemReplies.handoffReply):candidate.confirmable?candidate.body+'\n\nConsegui esclarecer sua dúvida? Se sim, responda: Sim, resolveu minha dúvida.':candidate.body;
+    return escalate?(outside?office.handoff:systemReplies.handoffReply):candidate.confirmable?candidate.body+'\n\nConsegui esclarecer sua dúvida? Se sim, responda: Sim, resolveu minha dúvida.':candidate.body;
   }
   throw new Error('handoff_conflict');
 }
@@ -341,7 +333,7 @@ async function loadTestKnowledge(accessToken) {
     const doc=await response.json();
     if(doc?.fields?.environment?.stringValue!=='test')throw Error('knowledge_invalid');
     return validateKnowledge(JSON.parse(doc.fields.knowledgeJson.stringValue));
-  } catch {console.warn('[WhatsApp test] knowledge unavailable; using approved built-in defaults');return defaultKnowledge();}
+  } catch {console.warn('[WhatsApp test] active knowledge unavailable; no automatic reply until it is readable');throw Error('knowledge_unavailable');}
 }
 
 async function saveReceipt(raw,messages,statuses,secret,triageCounts,appointments,intakeCounts,access_token) {
@@ -427,7 +419,7 @@ async function handler(request) {
   const triageCounts = Object.create(null);
   const appointments=[];
   const replies=[];
-  const outbound=replyConfig();
+  const outbound=replyConfig();const office=knowledge.officeHours??defaultOfficeHours();
   // Process manual app replies before inbound replies in a mixed batch.
   try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate){await pauseFromManualEcho(candidate,outbound,accessToken,secret);try{await recordInbox({id:candidate.id,direction:'device',body:inboundPreview(echo),status:'received',at:new Date(candidate.sentAt).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox echo metadata unavailable');}}}}
   catch{console.warn('[WhatsApp test] manual echo persistence failed');return reply(503,'retry');}
@@ -444,14 +436,14 @@ async function handler(request) {
           const normalized=message?.type==='text'&&typeof message.text?.body==='string'?message.text.body.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/^teste\s*:\s*/,'').replace(/[.!?]+$/,'').trim():'';
           if(/^(?:sim,? resolveu minha duvida|sim,? esclareceu minha duvida)$/.test(normalized)){
             const candidate=replyCandidate(message,'Obrigado pela confirmação!',outbound);
-            if(candidate)replies.push({...candidate,confirmation:true,outsideOffice:!isBusinessHours(),receivedAt:Number(message.timestamp)*1000});
+            if(candidate)replies.push({...candidate,confirmation:true,outsideOffice:!configuredBusinessHours(office),receivedAt:Number(message.timestamp)*1000});
             continue;
           }
-          if(!isBusinessHours()){
+          if(!configuredBusinessHours(office)){
             const intent=serviceIntent(message);
             const category=classifyTestMessage(message);
             triageCounts[category]=(triageCounts[category]??0)+1;
-            const candidate=replyCandidate(message,OFFICE_NOTICE,outbound);
+            const candidate=replyCandidate(message,office.notice,outbound);
             if(candidate)replies.push({...candidate,outsideOffice:true,sector:intent.human?systemSector(knowledge,'handoffReply'):category,intent:{human:intent.human}});
             continue;
           }
@@ -496,7 +488,7 @@ async function handler(request) {
   catch { console.error('[WhatsApp test] receipt storage failed'); return reply(503,'retry'); }
   // At most one API attempt per incoming message. Keep receipt/appointment independent.
   for (const candidate of replies) {
-    try {const body=await routeTestReply(candidate,outbound,accessToken,secret,knowledge.systemReplies);if(body)await sendTestReply({...candidate,body,historyBody:[OFFICE_NOTICE,OFFICE_HANDOFF,...Object.values(knowledge.systemReplies)].includes(body)?body:undefined},outbound,accessToken,secret);}
+    try {const body=await routeTestReply(candidate,outbound,accessToken,secret,knowledge.systemReplies,office);if(body)await sendTestReply({...candidate,body,historyBody:[office.notice,office.handoff,...Object.values(knowledge.systemReplies)].includes(body)?body:undefined},outbound,accessToken,secret);}
     catch {console.warn('[WhatsApp test] reply attempt not confirmed; no automatic retry');}
   }
   // Test workflow only acknowledges metadata. Do not cause Meta retries when
@@ -505,6 +497,6 @@ async function handler(request) {
   catch { console.warn('[WhatsApp test] N8N metadata delivery not confirmed'); }
   return reply(200,'ok');
 }
-export {isBusinessHours,OFFICE_NOTICE,OFFICE_HANDOFF,getFirestoreToken,replyConfig,manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
+export {getFirestoreToken,replyConfig,manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
 export default {fetch:handler};
 
