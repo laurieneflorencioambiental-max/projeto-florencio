@@ -49,7 +49,11 @@ global.fetch=async(url,opts={})=>{
     if(method==='PATCH'){assert.equal(u.searchParams.get('currentDocument.updateTime'),updateTime);const fields=JSON.parse(opts.body).fields;members=JSON.parse(fields.membersJson.stringValue);rev=Number(fields.revision.integerValue);version++;}
     return Response.json({updateTime,fields:{environment:str('test'),revision:{integerValue:String(rev)},membersJson:str(JSON.stringify(members))}});
   }
-  if(u.pathname.endsWith('/whatsapp-test-inbox'))return Response.json({documents:[{name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-inbox/'+'d'.repeat(64),fields:{environment:str('test'),conversation:str('test-recipient'),direction:str('incoming'),status:str('received'),body:str('Histórico fictício'),createdAt:{timestampValue:stamp}}}]});
+  if(u.pathname.endsWith('/whatsapp-test-inbox')){
+    const message=(key,conversationId,body)=>({name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-inbox/'+key.repeat(64),fields:{environment:str('test'),conversation:str('test-recipient'),...(conversationId?{conversationId:str(conversationId)}:{}),direction:str('incoming'),status:str('received'),body:str(body),createdAt:{timestampValue:stamp}}});
+    if(u.searchParams.get('pageToken')==='fixture-next')return Response.json({documents:[message('d',id1,'Histórico fictício')]});
+    return Response.json({documents:[message('e',id2,'Outra conversa'),message('f',null,'Histórico legado sem identificação')],nextPageToken:'fixture-next'});
+  }
   if(u.pathname.endsWith('/whatsapp-test-human-handoffs'))return Response.json({documents:[...records.values()]});
   const id=u.pathname.split('/').pop(),doc=records.get(id);if(!doc)return new Response(null,{status:404});
   if(method==='PATCH'){assert.equal(u.searchParams.get('currentDocument.updateTime'),doc.updateTime);doc.fields={...doc.fields,...JSON.parse(opts.body).fields};}
@@ -93,11 +97,11 @@ async function main(){
  assert.equal((await inbox.PATCH(transferReq(unlinked,move))).status,403);
  assert.equal((await inbox.PATCH(transferReq(appointments,move))).status,403);
  assert.equal((await inbox.PATCH(transferReq(finance,move,'https://wrong.example.test'))).status,403);
- const before=await (await inboxGet(finance)).json();assert.equal(before.messages.length,1);assert.equal(before.transfer.targets.length,2);
+ const before=await (await inboxGet(finance)).json();assert.deepEqual(before.messages.map(m=>m.body),['Histórico fictício']);assert.equal(before.transfer.targets.length,2);
  const result=await inbox.PATCH(transferReq(finance,move));assert.equal(result.status,200);const moved=(await result.json()).item;
  assert.equal(moved.status,'pendente');assert.equal(moved.sector,'agendamento');assert.equal(moved.assigneeUid,appointments);assert.equal(moved.createdAt,stamp);
  assert.equal((await inboxGet(finance)).status,403);
- const dest=await (await inboxGet(appointments)).json();assert.equal(dest.messages[0].body,'Histórico fictício');assert.equal(dest.transfer.assignee,'Teste 02');
+ const dest=await (await inboxGet(appointments)).json();assert.deepEqual(dest.messages.map(m=>m.body),['Histórico fictício']);assert.equal(dest.transfer.assignee,'Teste 02');
  assert(shared.pendingTeamNotice((await get(appointments)).items,new Set()).hasNew);
  assert.equal((await inbox.PATCH(transferReq(manager,move))).status,409); // stale revision
  assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);
