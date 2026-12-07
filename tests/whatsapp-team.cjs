@@ -98,6 +98,16 @@ async function main(){
  assert.equal((await inbox.PATCH(transferReq(appointments,move))).status,403);
  assert.equal((await inbox.PATCH(transferReq(finance,move,'https://wrong.example.test'))).status,403);
  const before=await (await inboxGet(finance)).json();assert.deepEqual(before.messages.map(m=>m.body),['Histórico fictício']);assert.equal(before.transfer.targets.length,2);
+ // Multiple simultaneous synthetic conversations; verify selection and list scope.
+ records.set(id2,handoff(id2,'agendamento',appointments,'Teste 02'));
+ const selectedHistory=(user,id)=>inbox.GET(new Request(origin+'/api/whatsapp/inbox?conversationId='+id,{headers:{Authorization:'Bearer '+user}}));
+ const managerList=await (await inboxGet(manager)).json();assert.deepEqual(managerList.conversations.map(h=>h.id),[id1,id2]);
+ const financeList=await (await inboxGet(finance)).json();assert.deepEqual(financeList.conversations.map(h=>h.id),[id1]);
+ const second=await (await selectedHistory(manager,id2)).json();assert.equal(second.selectedId,id2);assert.deepEqual(second.messages.map(m=>m.body),['Outra conversa']);
+ const first=await (await selectedHistory(manager,id1)).json();assert.deepEqual(first.messages.map(m=>m.body),['Histórico fictício']);
+ assert.equal((await selectedHistory(finance,id2)).status,403);
+ assert.equal((await selectedHistory(appointments,id1)).status,403);
+ records.delete(id2);
  const result=await inbox.PATCH(transferReq(finance,move));assert.equal(result.status,200);const moved=(await result.json()).item;
  assert.equal(moved.status,'pendente');assert.equal(moved.sector,'agendamento');assert.equal(moved.assigneeUid,appointments);assert.equal(moved.createdAt,stamp);
  assert.equal((await inboxGet(finance)).status,403);
