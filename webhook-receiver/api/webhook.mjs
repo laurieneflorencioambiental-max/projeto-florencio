@@ -42,18 +42,30 @@ function normalizeTestRecipient(value) {
   const digits=trimmed.replace(/\D/g,'');
   return /^\d{10,15}$/.test(digits)?digits:null;
 }
-function replyConfig() {
+function replyConfigs() {
   const token=process.env.WHATSAPP_TEST_ACCESS_TOKEN?.trim();
   const recipient=normalizeTestRecipient(process.env.WHATSAPP_TEST_RECIPIENT_DIGITS);
   const version=process.env.WHATSAPP_TEST_GRAPH_VERSION;
   if (process.env.WHATSAPP_TEST_REPLY_ENABLED!=='true' || !token ||
-      !recipient || !/^v\d{1,2}\.\d+$/.test(version??'')) return null;
-  return {token,recipient,version};
+      !recipient || !/^v\d{1,2}\.\d+$/.test(version??'')) return [];
+  // Additional recipients must be explicitly authorized in the test Meta account.
+  const raw=process.env.WHATSAPP_TEST_ADDITIONAL_RECIPIENTS?.trim()??'';
+  const extras=raw?raw.split(',').map(value=>value.trim()):[];
+  if(extras.length>4||extras.some(value=>!/^\d{10,15}$/.test(value)))return [];
+  return [...new Set([recipient,...extras])].map(recipient=>({token,recipient,version}));
+}
+function replyConfig(){return replyConfigs()[0]??null;}
+function replyConfigForRecipient(recipient){
+  return typeof recipient==='string'?replyConfigs().find(config=>config.recipient===recipient)??null:null;
+}
+function replyConfigForConversation(id,secret){
+  if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)||!secret)return null;
+  return replyConfigs().find(config=>conversationId(secret,config.recipient)===id)??null;
 }
 function logReplyEligibility(message,body,config) {
   if(message?.type!=='text') return;
   const rawRecipient=process.env.WHATSAPP_TEST_RECIPIENT_DIGITS??'';
-  const recipient=normalizeTestRecipient(rawRecipient)??'';
+  const recipient=config?.recipient??normalizeTestRecipient(rawRecipient)??'';
   const sender=typeof message.from==='string'?message.from:'';
   const epoch=typeof message.timestamp==='string' && /^\d{10}$/.test(message.timestamp)?Number(message.timestamp)*1000:NaN;
   const elapsed=Date.now()-epoch;
@@ -438,9 +450,9 @@ async function handler(request) {
   const triageCounts = Object.create(null);
   const appointments=[];
   const replies=[];
-  const outbound=replyConfig();const office=knowledge.officeHours??defaultOfficeHours();
+  const office=knowledge.officeHours??defaultOfficeHours();
   // Process manual app replies before inbound replies in a mixed batch.
-  try{for(const echo of manualEchoes){const candidate=manualEchoCandidate(echo,outbound);if(candidate){await pauseFromManualEcho(candidate,outbound,accessToken,secret);try{await recordInbox({id:candidate.id,recipient:outbound.recipient,direction:'device',body:inboundPreview(echo),status:'received',at:new Date(candidate.sentAt).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox echo metadata unavailable');}}}}
+  try{for(const echo of manualEchoes){const outbound=replyConfigForRecipient(echo?.to);const candidate=manualEchoCandidate(echo,outbound);if(candidate){await pauseFromManualEcho(candidate,outbound,accessToken,secret);try{await recordInbox({id:candidate.id,recipient:outbound.recipient,direction:'device',body:inboundPreview(echo),status:'received',at:new Date(candidate.sentAt).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox echo metadata unavailable');}}}}
   catch{console.warn('[WhatsApp test] manual echo persistence failed');return reply(503,'retry');}
   if(manualEchoes.length&&!testChanges.length)return reply(200,'ok');
   const intakeCounts=Object.create(null);
@@ -449,13 +461,14 @@ async function handler(request) {
       if (Array.isArray(change.value.messages)) {
         for (const message of change.value.messages) {
           messages++;
+          const outbound=replyConfigForRecipient(message?.from);
           if(outbound&&message?.from===outbound.recipient&&typeof message.id==='string'&&/^wamid\.[A-Za-z0-9_+=/-]{1,300}$/.test(message.id)&&typeof message.timestamp==='string'&&/^\d{10}$/.test(message.timestamp)){
             try{await recordInbox({id:message.id,recipient:outbound.recipient,direction:'incoming',body:inboundPreview(message),status:'received',at:new Date(Number(message.timestamp)*1000).toISOString()},accessToken,secret);}catch{console.warn('[WhatsApp test] inbox incoming metadata unavailable');}
           }
           const normalized=message?.type==='text'&&typeof message.text?.body==='string'?message.text.body.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/^teste\s*:\s*/,'').replace(/[.!?]+$/,'').trim():'';
           if(/^(?:sim,? resolveu minha duvida|sim,? esclareceu minha duvida)$/.test(normalized)){
             const candidate=replyCandidate(message,'Obrigado pela confirmação!',outbound);
-            if(candidate)replies.push({...candidate,confirmation:true,outsideOffice:!configuredBusinessHours(office),receivedAt:Number(message.timestamp)*1000});
+            if(candidate)replies.push({...candidate,outbound,confirmation:true,outsideOffice:!configuredBusinessHours(office),receivedAt:Number(message.timestamp)*1000});
             continue;
           }
           if(!configuredBusinessHours(office)){
@@ -463,7 +476,7 @@ async function handler(request) {
             const category=classifyTestMessage(message);
             triageCounts[category]=(triageCounts[category]??0)+1;
             const candidate=replyCandidate(message,office.notice,outbound);
-            if(candidate)replies.push({...candidate,outsideOffice:true,sector:intent.human?humanHandoffSector(message,knowledge):category,intent:{human:intent.human}});
+            if(candidate)replies.push({...candidate,outbound,outsideOffice:true,sector:intent.human?humanHandoffSector(message,knowledge):category,intent:{human:intent.human}});
             continue;
           }
           const category = classifyTestMessage(message);
@@ -472,7 +485,7 @@ async function handler(request) {
             triageCounts[category]=(triageCounts[category]??0)+1;
             appointments.push(appointment);
             const candidate=replyCandidate(message,'Recebemos sua solicitação de agendamento de teste. A equipe irá analisar a disponibilidade.',outbound);
-            if (candidate) replies.push(candidate);
+            if (candidate) replies.push({...candidate,outbound});
           } else {
             const intent=serviceIntent(message);
             const formSubmission=message?.type==='text' && typeof message.text?.body==='string' &&
@@ -492,13 +505,13 @@ async function handler(request) {
             triageCounts[selected.sector]=(triageCounts[selected.sector]??0)+1;
             const body=review?knowledge.systemReplies.handoffReply:selected.body;
             const candidate=replyCandidate(message,body ?? (effective.resistance?'__handoff_check__':null),outbound);
-            if (candidate) replies.push({...candidate,body,sector,confirmable:selected.source==='service_info'&&!effective.aso&&!effective.address&&!effective.human&&!effective.resistance&&!review,intent:{...effective,review}});
+            if (candidate) replies.push({...candidate,outbound,body,sector,confirmable:selected.source==='service_info'&&!effective.aso&&!effective.address&&!effective.human&&!effective.resistance&&!review,intent:{...effective,review}});
           }
         }
       }
       if (Array.isArray(change.value.statuses)) {
         statuses+=change.value.statuses.length;
-        for (const status of change.value.statuses) logTestDelivery(status,outbound);
+        for (const status of change.value.statuses) logTestDelivery(status,replyConfigForRecipient(status?.recipient_id));
       }
   }
   if (!messages && !statuses) { console.info('[WhatsApp test] signed notification outside test assets or empty, ignored'); return reply(200,'ignored'); }
@@ -506,7 +519,7 @@ async function handler(request) {
     if (messages) console.info('[WhatsApp test] preliminary categories '+JSON.stringify(triageCounts)); }
   catch { console.error('[WhatsApp test] receipt storage failed'); return reply(503,'retry'); }
   // At most one API attempt per incoming message. Keep receipt/appointment independent.
-  for (const candidate of replies) {
+  for (const {outbound,...candidate} of replies) {
     try {const body=await routeTestReply(candidate,outbound,accessToken,secret,knowledge.systemReplies,office);if(body)await sendTestReply({...candidate,body,historyBody:[office.notice,office.handoff,...Object.values(knowledge.systemReplies)].includes(body)?body:undefined},outbound,accessToken,secret);}
     catch {console.warn('[WhatsApp test] reply attempt not confirmed; no automatic retry');}
   }
@@ -516,6 +529,6 @@ async function handler(request) {
   catch { console.warn('[WhatsApp test] N8N metadata delivery not confirmed'); }
   return reply(200,'ok');
 }
-export {getFirestoreToken,replyConfig,manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
+export {getFirestoreToken,replyConfig,replyConfigs,replyConfigForRecipient,replyConfigForConversation,manualEchoCandidate,pauseFromManualEcho,routeTestReply,analyzeNaturalAppointment,replyCandidate,serviceIntent,serviceReply,ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,normalizeTestRecipient};
 export default {fetch:handler};
 
