@@ -69,7 +69,7 @@ function serviceIntent(message) {
   const action=/\b(agend\w*|marcar|marca|gerar|emitir|solicit\w*|encaminh\w*|preciso|gostaria|quero|desejo|fazer|realizar|providenciar|tirar)\b/.test(t);
   const onboarding=/\b(?:contratei|acab[eo]i? de contratar|nova contratacao|novo funcionario|nova funcionaria|novo colaborador|nova colaboradora|funcionario novo|colaborador novo)\b/.test(t)&&/\b(?:exames?|encaminh\w*|medicina do trabalho|admissao)\b/.test(t);
   const aso=!existing && !other && !negated && ((asoSubject && action)||onboarding);
-  const human=/\b(?:atendente|atendimento humano|pessoa humana|falar com (?:uma pessoa|alguem|o responsavel)|transferir (?:para|o atendimento))\b/.test(t) && !/\bnao (?:quero|preciso) (?:de |falar com )?(?:um )?atendente\b/.test(t);
+  const human=(/\b(?:atendente|atendimento humano|pessoa humana|falar com (?:uma pessoa|alguem|o responsavel)|transferir (?:para|o atendimento))\b/.test(t)||/\bfalar com (?:(?:o|a) )?(?:setor )?(?:financeiro|comercial|agendamento|documentacao|area tecnica|central de relacionamento)\b/.test(t)) && !/\bnao (?:quero|preciso) (?:de |falar com )?(?:um )?atendente\b/.test(t);
   const address=!other && !existing && /\b(?:enderecos?|rua|logradouro|numero da clinica|cep|localizacao exata|local exato|ponto de referencia|como chegar|link do maps)\b/.test(t);
   const resistance=/\b(?:insisto|ja pedi|ja perguntei|nao quero esperar|nao vou esperar|nao quero o encaminhamento|nao quero preencher|nao vou preencher|preciso agora|quero agora|me passa agora|me mande agora|mesmo assim|quero o endereco agora|preciso do endereco agora)\b/.test(t);
   const info=!existing && !other && !negated && (
@@ -186,6 +186,23 @@ function analyzeNaturalAppointment(message,category) {
 const SECTORS=['agendamento','documentos','comercial','financeiro','area_tecnica','central_relacionamento'];
 const DEFAULT_SYSTEM_SECTORS=Object.freeze({asoForm:'agendamento',serviceInfo:'agendamento',addressReply:'agendamento',handoffReply:'central_relacionamento'});
 function systemSector(knowledge,key){return knowledge.systemSectors?.[key]??DEFAULT_SYSTEM_SECTORS[key];}
+// Explicit named sectors only; ambiguous, negated, or sensitive requests retain the configured handoff default.
+function explicitHumanSector(message){
+  if(!safeForKnowledge(message))return null;
+  const t=normalize(message.text.body);
+  if(/\b(?:nao|nunca|nem|sem|exceto)\b/.test(t))return null;
+  const names=[
+    ['agendamento',/\b(?:agendamento|agendamentos)\b/],
+    ['documentos',/\b(?:documentacao|documentos)\b/],
+    ['comercial',/\bcomercial\b/],
+    ['financeiro',/\bfinanceiro\b/],
+    ['area_tecnica',/\b(?:area tecnica|setor tecnico)\b/],
+    ['central_relacionamento',/\b(?:central de relacionamento|relacionamento)\b/],
+  ];
+  const matches=names.filter(([,pattern])=>pattern.test(t));
+  return matches.length===1?matches[0][0]:null;
+}
+function humanHandoffSector(message,knowledge){return explicitHumanSector(message)??systemSector(knowledge,'handoffReply');}
 const DEFAULT_SYSTEM_REPLIES=Object.freeze({asoForm:ASO_FORM,serviceInfo:SERVICE_INFO,addressReply:ADDRESS_REPLY,handoffReply:HANDOFF_REPLY});
 const DEFAULT_CONTEXT='Atendimento cordial, objetivo e profissional. Não inventar informações, não confirmar horários sem validação e encaminhar situações ambíguas para atendimento humano.';
 const sectorDefaults={
@@ -279,7 +296,7 @@ function selectKnowledgeReply(message,knowledge,defaultBody=null) {
   const intent=serviceIntent(message);
   if(!safeForKnowledge(message))return {sector:category,body:null,source:'human_review',intent};
   const system=serviceReply(message,knowledge.systemReplies);
-  if(system){const key=intent.human?'handoffReply':intent.address?'addressReply':intent.aso?'asoForm':'serviceInfo';return {sector:systemSector(knowledge,key),body:system,source:intent.human?'handoff':intent.address?'address':intent.aso?'aso_form':'service_info',intent};}
+  if(system){const key=intent.human?'handoffReply':intent.address?'addressReply':intent.aso?'asoForm':'serviceInfo';return {sector:intent.human?humanHandoffSector(message,knowledge):systemSector(knowledge,key),body:system,source:intent.human?'handoff':intent.address?'address':intent.aso?'aso_form':'service_info',intent};}
   if(intent.resistance)return {sector:systemSector(knowledge,'addressReply'),body:null,source:'handoff_check',intent};
   const haystack=words(message.text.body);
   // Do not activate rules from a negated, quoted or existing-document request by guessing.
@@ -307,7 +324,7 @@ function selectKnowledgeReply(message,knowledge,defaultBody=null) {
     const system=best.system;
     if(system){
       const aliasIntent={...intent,human:system==='handoffReply',address:system==='addressReply',aso:system==='asoForm',info:system==='serviceInfo'};
-      return {sector:best.sector,body:best.entry.response,source:system==='handoffReply'?'handoff':system==='addressReply'?'address':system==='asoForm'?'aso_form':'service_info',intent:aliasIntent};
+      return {sector:system==='handoffReply'?humanHandoffSector(message,knowledge):best.sector,body:best.entry.response,source:system==='handoffReply'?'handoff':system==='addressReply'?'address':system==='asoForm'?'aso_form':'service_info',intent:aliasIntent};
     }
     return {sector:best.sector,body:best.entry.response,source:'knowledge',entryId:best.entry.id,title:best.entry.title,intent};
   }
@@ -328,7 +345,7 @@ function simulateKnowledge(text,knowledge,state='new') {
   if(!selected.body&&safeForKnowledge(message))return {...selected,sector:systemSector(knowledge,'handoffReply'),body:knowledge.systemReplies.handoffReply,source:selected.source==='ambiguous'?'ambiguous':'human_review',nextState:'human_active'};
   return {...selected,nextState:effective.address?'address_answered':state};
 }
-export {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,SECTORS,DEFAULT_SYSTEM_REPLIES,DEFAULT_SYSTEM_SECTORS,systemSector,normalize,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,simulateKnowledge};
+export {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,SECTORS,DEFAULT_SYSTEM_REPLIES,DEFAULT_SYSTEM_SECTORS,systemSector,humanHandoffSector,normalize,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,simulateKnowledge};
 
 /** Test roster only. IDs are fictitious slots, not CRM users or permissions. */
 export function defaultTestRoster(){
