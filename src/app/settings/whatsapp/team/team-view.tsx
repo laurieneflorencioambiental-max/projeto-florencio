@@ -3,6 +3,7 @@ import {useEffect,useState,useRef,type FormEvent} from 'react';
 import Link from 'next/link';
 import {InboxPanel} from './inbox-panel';
 import {MetricsPanel} from './metrics-panel';
+import {StagedHomologation} from './staged-homologation';
 import {signInWithEmailAndPassword,signOut,type Auth,type User} from 'firebase/auth';
 import type {TestHandoff} from '@/lib/whatsapp/storage.server';
 import {pendingTeamNotice,type Sector,type TestMember,type TeamAvailability} from '../../../../../webhook-receiver/lib/training.mjs';
@@ -77,6 +78,7 @@ export function TeamView({user,isUserLoading,auth,isolated=false}:{user:User|nul
       <div className="space-y-3">{draft.members.length===0&&<p className="text-sm text-muted-foreground">Nenhum usuário vinculado. {draft.revision===0?'O rodízio fictício anterior continua ativo.':'O modo vinculado está ativo, sem responsáveis disponíveis.'}</p>}{draft.members.map((m,i)=><div key={m.uid} className="rounded-md border p-3 space-y-2"><div className="flex flex-wrap items-center gap-3"><strong>{m.label}</strong><span className="text-xs break-all">{m.uid}</span><button className={button} disabled={busy} onClick={()=>editMembers(draft.members.filter((_,j)=>j!==i))}>Remover vínculo do rascunho</button></div><div className="flex flex-wrap gap-3">{sectors.map(s=><label className="text-sm" key={s}><input type="checkbox" checked={m.sectors.includes(s)} onChange={e=>changeMember(i,{sectors:e.target.checked?[...m.sectors,s]:m.sectors.filter(x=>x!==s)})}/> {labels[s]}</label>)}</div><label className="block max-w-xs">Disponibilidade de {m.label}<select className={field} value={m.availability} onChange={e=>changeMember(i,{availability:e.target.value as TeamAvailability})}>{Object.entries(avail).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></div>)}</div>
       <div className="flex flex-wrap gap-2"><button className={button+' bg-primary text-primary-foreground'} disabled={busy||!dirty} onClick={()=>void save()}>Salvar vínculos e permissões de teste</button><button className={button} disabled={busy||!dirty} onClick={()=>{if(view.team)setDraft(view.team);setDirty(false);}}>Descartar alterações</button></div>
       </section>}
+      {user&&view.role==='manager'&&<StagedHomologation user={user}/>}
       {user&&view.role==='manager'&&<MetricsPanel user={user}/>}
       {user&&(view.role==='manager'||view.items.some(i=>i.status!=='resolvido'))&&<InboxPanel user={user} isolated={isolated}/>}
       {view.member&&<section className="rounded-lg border p-5 space-y-3"><h2 className="text-lg font-semibold">Minha disponibilidade</h2><p>Setores: {view.member.sectors.map(s=>labels[s]).join(', ')}</p><label className="block max-w-xs">Meu status<select className={field} value={view.member.availability} disabled={busy} onChange={e=>void updateAvailability(e.target.value as TeamAvailability)}>{Object.entries(avail).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><p className="text-xs text-muted-foreground">Somente Disponível recebe novos atendimentos. A disponibilidade é declarada manualmente.</p></section>}

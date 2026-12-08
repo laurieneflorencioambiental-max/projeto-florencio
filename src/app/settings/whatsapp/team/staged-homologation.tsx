@@ -1,0 +1,14 @@
+'use client';
+import {useState} from 'react';
+import type {User} from 'firebase/auth';
+const labels:Record<string,string>={roster:'Escala do setor',received:'Recebimento e abertura',rotation:'Rodízio de atendentes',isolation:'Isolamento das conversas',deduplication:'Envio sem duplicação',transfer:'Transferência e nova autorização',destination:'Destinatário correto',quota:'Bloqueio de limite',closed:'Encerramento',privacy:'Proteção dos dados'};
+type Result={simulation:boolean;checks:{id:string;passed:boolean}[];passed:number;total:number};
+export function StagedHomologation({user}:{user:User}){
+ const [busy,setBusy]=useState(false),[result,setResult]=useState<Result|null>(null),[error,setError]=useState('');
+ async function run(){setBusy(true);setResult(null);setError('');try{
+  const response=await fetch('/api/whatsapp/homologation',{method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken()},cache:'no-store'});
+  const data=await response.json();if(data.simulation===true&&Array.isArray(data.checks))setResult(data);else if(!response.ok)throw Error('unavailable');
+  if(!response.ok)setError('A homologação não aprovou todos os cenários.');
+ }catch{setError('Não foi possível executar a homologação de testes.');}finally{setBusy(false);}}
+ return <section className="rounded-lg border p-5 space-y-3"><h2 className="text-xl font-semibold">Homologação integrada do CRM 2.0</h2><p className="text-sm text-muted-foreground">Executa uma simulação isolada com dois contatos fictícios. Não envia mensagens ao WhatsApp, não grava no banco e não usa o número oficial.</p><button className="rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-50" onClick={()=>void run()} disabled={busy}>{busy?'Executando testes...':'Executar homologação integrada'}</button>{error&&<p role="status">{error}</p>}{result&&<div role="status" className="space-y-2"><p className="font-semibold">{result.passed} de {result.total} cenários aprovados — simulação</p><ul className="space-y-1 text-sm">{result.checks.map(check=><li key={check.id}>{check.passed?'✓':'✗'} {labels[check.id]??check.id}</li>)}</ul></div>}</section>;
+}

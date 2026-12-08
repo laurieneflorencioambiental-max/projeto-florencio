@@ -6,6 +6,7 @@ import {createLiveDraftRoutingAdmin} from './live-draft-routing.mjs';
 import {createLiveDraftReader} from './live-draft-reader.mjs';
 import {createBudgetStore} from './production-budget.mjs';
 import {createAuthenticatedStagedGateway} from './authenticated-staged-gateway.mjs';
+import {createStagedManagementGateway} from './staged-management-gateway.mjs';
 
 // In-memory/fixture composition only. No Meta endpoint, access token, deployment
 // route or live-mode override. The injected provider is a simulation fixture.
@@ -37,5 +38,6 @@ export function createIntegratedStagedService({mode,projectId,databaseId,accessT
   // Shape of a text-only service message; delivered to mock provider only.
   return simulateProvider({phoneNumberId:input.phoneNumberId,message:{messaging_product:'whatsapp',recipient_type:'individual',to:recipient,type:'text',text:{preview_url:false,body:input.body}}});
  }});
- return {receive,send,transition,routingAdmin};
+ const manage=createStagedManagementGateway({expectedOrigin,verifyIdentity,transition,routingAdmin});
+ return {receive,send,manage,transition,routingAdmin};
 }

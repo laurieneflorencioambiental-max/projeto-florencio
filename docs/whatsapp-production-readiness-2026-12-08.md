@@ -81,3 +81,11 @@ Referência técnica: https://docs.cloud.google.com/firestore/docs/reference/res
 - A pré-verificação exige WHATSAPP_LIVE_ROUND_ROBIN_ENABLED=false no estágio de preparação. A escala simulada não é a equipe comercial real. Nenhum banco, conta ou serviço adicional foi provisionado.
 - Oito novos casos offline: alternância por setor, concorrência, indisponibilidade, corrida de disponibilidade, duplicatas e continuidade do ciclo, ausência de escala, configuração administrativa e disponibilidade individual. Suíte local: 67/67. Validação no build da Vercel a confirmar.
 - Pendem composição final de rotas autenticadas de produção, provisionamento/IAM com aprovação, métricas live, homologação operacional real de dois contatos, transporte oficial, conexão do número e aprovação do go-live. Não alterar a versão original.
+
+## Etapa de rotas autenticadas e homologação integrada — 08/12/2026
+
+- `staged-management-gateway.mjs` é o contrato interno de gestão: valida origem, identidade, corpo limitado e ação; ator/cargo não são aceitos do cliente. Chama transições, escala e disponibilidade já autorizadas pelo armazenamento. Integra-se à composição com recebimento e envio simulado.
+- Novo endpoint exclusivamente Preview na branch de integração: POST /api/whatsapp/homologation, exige autorização de gestor existente, origem prevista, corpo vazio. Não está disponível na produção nem para atendentes isolados. Executa cenário em memória com duas conversas fictícias, escala, rodízio, isolamento, deduplicação, transferência, roteamento do destinatário, limite reduzido de teste, encerramento e minimização de dados. Retorna somente o resultado agregado dos 10 cenários.
+- Painel de gestão oferece botão Executar homologação integrada. O cenário não utiliza segredos, credenciais, Firestore real, contatos reais, acesso a Meta ou gravação persistente. Cada execução começa vazia.
+- Três novos testes offline incluem validação de campos e identidade nas rotas de gestão e cenário completo. Suíte local: 70/70. Fixture de build verifica a própria rota Next.js com Firebase simulado e bloqueio em produção.
+- Próximas pendências: configuração e revisão de segurança do ambiente live real, transporte oficial, métricas live, homologação com dois contatos autorizados e aprovação explícita para go-live (sem alterar configuração comercial neste estágio).
