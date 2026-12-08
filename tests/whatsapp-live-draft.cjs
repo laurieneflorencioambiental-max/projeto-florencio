@@ -46,6 +46,7 @@ global.fetch=async(url,opts)=>{
  assert.equal((await POST(requestHomologation('bad-token'))).status,403);
  assert.equal((await POST(requestHomologation('verified-fixture','https://wrong.example.test'))).status,403);
  assert.equal((await POST(requestHomologation('verified-fixture',origin,'data'))).status,400);
+ const empty=await POST(requestHomologation('verified-fixture',origin,''));assert.equal(empty.status,200);
  const hom=await POST(requestHomologation('verified-fixture'));assert.equal(hom.status,200);const result=await hom.json();assert.equal(result.simulation,true);assert.equal(result.passed,10);assert.equal(result.total,10);
  process.env.VERCEL_ENV='production';assert.throws(()=>createAuthenticatedLiveDraftHandler(options),/LIVE_DRAFT_DISABLED/);
  assert.equal((await POST(requestHomologation('verified-fixture'))).status,503);
