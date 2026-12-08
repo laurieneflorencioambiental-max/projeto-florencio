@@ -26,9 +26,9 @@ export function createStagedServiceAdapter({budgetStore,loadAuthorizedConversati
   // Recheck current permission, active state, time window and period before dispatch.
   let current;
   try{current=await loadAuthorizedConversation(identity);}catch{return {status:'reserved_not_sent'};}
-  if(!canSend(current,input,clock())||current.phoneNumberId!==state.phoneNumberId||current.monthlyLimit!==state.monthlyLimit||billingMonth(clock())!==reservation.period)return {status:'reserved_not_sent'};
+  if(!canSend(current,input,clock())||current.phoneNumberId!==state.phoneNumberId||current.monthlyLimit!==state.monthlyLimit||current.openedAt!==state.openedAt||current.protectedContact!==state.protectedContact||billingMonth(clock())!==reservation.period)return {status:'reserved_not_sent'};
   try{
-   const result=await simulateTransport({conversationKey:input.conversationKey,body:input.body.trim()});
+   const result=await simulateTransport({actorUid:input.actorUid,conversationKey:input.conversationKey,phoneNumberId:current.phoneNumberId,protectedContact:current.protectedContact,body:input.body.trim()});
    return {status:result?.status==='accepted'?'simulated_accepted':result?.status==='rejected'?'simulated_rejected':'simulated_uncertain',remaining:reservation.remaining};
   }catch{return {status:'simulated_uncertain',remaining:reservation.remaining};}
  };

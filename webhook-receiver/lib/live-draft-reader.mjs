@@ -27,7 +27,7 @@ function documentFields(doc){
  * recipient phone number, no message body, no customer history. Request
  * is injected; current integration tests use only an in-memory mock.
  */
-export function createLiveDraftReader({projectId,databaseId,accessToken,conversationKeySecret,adminUids,request}){
+export function createLiveDraftReader({projectId,databaseId,accessToken,conversationKeySecret,adminUids,request,includeProtectedContact=false}){
  if(typeof projectId!=='string'||! /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)||databaseId!==DATABASE||typeof accessToken!=='string'||!accessToken||!Array.isArray(adminUids)||!adminUids.length||adminUids.some(v=>!validLiveActor(v))||typeof request!=='function')return fail();
  const admins=new Set(adminUids),secret=decodeSecret(conversationKeySecret);
  const base='https://firestore.googleapis.com/v1/projects/'+projectId+'/databases/'+DATABASE+'/documents/';
@@ -56,6 +56,12 @@ export function createLiveDraftReader({projectId,databaseId,accessToken,conversa
    if(!member||str(member,'memberKey')!==actorKey||bool(member,'enabled')!==true||bool(member,'manualSend')!==true||!Array.isArray(sectors)||sectors.some(v=>!SECTORS.has(v?.stringValue))||!sectors.some(v=>v.stringValue===sector)||str(conversation,'assigneeKey')!==actorKey)return null;
   }
   // Consume only this reduced state in the simulation adapter.
-  return {environment:'live-draft',actorUid,conversationKey,moduleEnabled:true,canSend:true,status,phoneNumberId,monthlyLimit,lastInboundAt};
+  const state={environment:'live-draft',actorUid,conversationKey,moduleEnabled:true,canSend:true,status,phoneNumberId,monthlyLimit,lastInboundAt};
+  if(includeProtectedContact){
+   const protectedContact=str(conversation,'protectedContact'),openedAt=conversation.openedAt?.timestampValue;
+   if(typeof protectedContact!=='string'||!protectedContact||protectedContact.length>200||typeof openedAt!=='string'||!Number.isFinite(Date.parse(openedAt)))return null;
+   return {...state,protectedContact,openedAt};
+  }
+  return state;
  };
 }
