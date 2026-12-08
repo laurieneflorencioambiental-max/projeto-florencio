@@ -11,6 +11,7 @@ export type Simulation = {sector:Sector;body:string|null;source:string;entryId?:
 export const SECTORS:Sector[];
 export const DEFAULT_SYSTEM_SECTORS:Readonly<Record<keyof SystemReplies,Sector>>;
 export function systemSector(knowledge:Knowledge,key:keyof SystemReplies):Sector;
+export function humanHandoffSector(message:unknown,knowledge:Knowledge):Sector;
 export function defaultKnowledge():Knowledge;
 export function validateKnowledge(value:unknown):Knowledge;
 export function simulateKnowledge(text:string,knowledge:Knowledge,state?:ConversationState):Simulation;
