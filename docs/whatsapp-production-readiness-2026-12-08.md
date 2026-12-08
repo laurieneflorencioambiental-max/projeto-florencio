@@ -1,0 +1,37 @@
+# Preparação da produção — CRM Grupo Florencio
+Data: 08/12/2026. Preparação somente em código e documentação da branch de testes. Não constitui uma liberação.
+
+## Estado verificado
+- CRM 1.0: produção preservada em `main`, commit `38c4f4d8aee0c6918cdd67ce1f63a32763c91736`, último deployment READY `dpl_ErBjLM2UwWZqtY4cU8SKUnBqXzXW`.
+- CRM 2.0: preview homologado `dpl_6Pzpddgo5cvY3DJJBMkYiadmgb2v`, commit `20f6eca56d3715cf790f616147047e980bcffaea`.
+- Receptor dedicado de teste: `dpl_4DfhajqEtTZKyXAJV6yPPZPc9kx1`, READY. A classificação Production deste projeto separado não equivale à produção comercial.
+- Inventário Vercel somente por metadados: 18 variáveis WhatsApp/Meta do CRM retornadas para Preview da branch de integração; 11 variáveis do receptor retornadas para seu ambiente dedicado de teste. Nenhum valor secreto lido ou alterado. O inventário não confirma variáveis eventualmente ocultas por permissões.
+- 28 testes anteriormente homologados; quatro novos testes passaram de verificação estrutural da configuração futura. Suíte completa local com serviços simulados: 32/32.
+
+## Decisão provisória — infraestrutura
+Não reaproveitar credenciais, ativos, identidades ou coleções do piloto para processar clientes reais. As rotas e o receptor existentes continuam com bloqueios explícitos de teste; simplesmente remover esses bloqueios não torna o sistema pronto.
+Proposta sujeita a aprovação: receptor separado de produção, banco nomeado distinto `crm-whatsapp-live` na região southamerica-east1, conta técnica específica com acesso somente à base live e acesso direto de clientes negado. O banco `crm-whatsapp` de testes e a base comercial original permanecem intactos. Não criar recursos ou modificar IAM sem aprovação. O novo banco nomeado tem custos por uso; não ativar backup, PITR, cartão ou TTL nesta preparação.
+
+## Pré-verificação implementada
+- `docs/whatsapp-live.env.example`: nomes e configurações conservadoras, sem valores secretos.
+- `node scripts/whatsapp-production-preflight.mjs crm` e `node scripts/whatsapp-production-preflight.mjs receiver`: verificam configuração estrutural local, identificam campos ausentes/inválidos e nunca exibem valores. Não fazem chamadas à Meta, Vercel ou Firestore.
+- Os dois perfis exigem módulo desativado durante preparação, chaves distintas quando aplicável, banco separado, rejeição de IDs de piloto e ausência de credenciais de teste. Não validam autenticidade dos tokens, IAM, elegibilidade, cobrança, estado da conta nem recursos reais.
+- `activationAllowed` permanece false mesmo com configuração estrutural válida. Não existe adaptador comercial habilitado neste commit. O script não concede autorização, não é mecanismo de controle de envio em execução e não modifica configurações da Vercel.
+
+## Implementação ainda necessária antes de clientes reais
+1. Adaptar o receptor e as APIs do CRM para escopo live explícito por ambiente, WABA e Phone Number ID verificados. Separar namespaces, identidades e armazenamento; eliminar hardcodes de teste apenas na implementação live, não no piloto. Proteger as rotas com autenticação e autorização de gestor/atendente; verificar o responsável e estado da conversa na ação. Nenhuma ativação por padrão.
+2. Implementar adaptador de persistência mínima com consultas por conversa e paginação, sem duplicar histórico de mensagens ou mídia. Não usar a validação de texto fictício do piloto para dados reais; definir regras operacionais e retenção com responsável. Não apagar registros existentes.
+3. Implementar controle de custos antes do envio: reservar atomicamente uma tentativa por mensagem única no mês da conta, sem reenvios automáticos de resultados ambíguos. Proposta inicial conservadora: máximo de 900 tentativas/mês, bloqueando antes de exceder a reserva; sem campanhas/templates e sem respostas automáticas no primeiro piloto. Esse limite ainda não está integrado ao envio, não representa custo garantido e deverá ser aprovado. Confirmar a elegibilidade e franquia da conta, janela de atendimento, preços e regras de entrega no painel oficial.
+4. Rever permissões e trilha de auditoria da base comercial separadamente. Validar consultas de histórico, concorrência, cancelamento, reativação e erros de entrega no ambiente isolado. Realizar piloto com dois contatos reais de teste previamente aprovados, sem dados de saúde.
+5. Verificar requisitos da Meta para Embedded Signup v4/coexistência, conta elegível, permissões, revisão do app, configuração de cobrança e confirmação do número esperado. O endpoint de callback existente salva conexão como pending_activation; não assina webhooks automaticamente. Não iniciar onboarding sem aprovação específica.
+6. Após autorização, configurar infraestrutura live e ativar integração inicialmente em modo de observação/controlado; mensagens de histórico e mídia não serão importadas. Confirmar no aplicativo que o WhatsApp Business continua operacional e validar envio manual em janela permitida com contatos autorizados.
+7. Somente com evidências e aprovação de go-live, promover o CRM 2.0. Manter controle administrativo reversível; se necessário, pausar receptor/CRM, não excluir registro nem desconectar conta sem análise, e reverter o deployment para a referência de CRM 1.0. Preservar atendimentos no WhatsApp Business. O rollback de código não desfaz alterações realizadas pela Meta.
+
+## Custos e fontes oficiais consultadas
+A documentação da Meta consultada em 08/12/2026 informa que, desde 01/10/2026, a franquia mensal publicada de mensagens de serviço é de 1.000 por número, com cobrança após o limite, salvo condições/exceções aplicáveis à conta. Sem método de pagamento, a documentação indica entrega limitada à franquia aplicável. A cobrança depende de categoria, país e entrega; confirmar no Billing Hub antes de habilitar. Não cadastrar cartão nem autorizar gastos. Não assumir que mensagens dentro de 24h são sempre gratuitas.
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users
+- https://firebase.google.com/docs/firestore/pricing
+
+## Bloqueios atuais
+- A configuração live definitiva, IAM, segundo contato autorizado, conexão oficial, política operacional de retenção e aprovação de produção ainda não foram concluídos. Nenhuma alteração na produção nem conexão oficial neste estágio.
