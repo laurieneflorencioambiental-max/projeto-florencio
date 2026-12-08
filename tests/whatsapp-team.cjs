@@ -22,7 +22,7 @@ const manager='manager-fake',finance='finance-fake',appointments='appointments-f
 const f={uid:finance,label:'Teste 01',sectors:['financeiro'],availability:'available'};
 const a={uid:appointments,label:'Teste 02',sectors:['agendamento'],availability:'available'};
 const str=stringValue=>({stringValue});
-let rev=1,version=1,members=[f,a];
+let rev=1,version=1,members=[f,a],openingFixture=false;
 const id1='a'.repeat(64),id2='b'.repeat(64),id3='c'.repeat(64);
 function handoff(id,sector,assigneeUid,assignee){
  return {name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs/'+id,updateTime:stamp,fields:{environment:str('test'),sector:str(sector),status:str('pendente'),reason:str('human_requested'),assigneeUid:str(assigneeUid),assignee:str(assignee),createdAt:{timestampValue:stamp},updatedAt:{timestampValue:stamp}}};
@@ -50,8 +50,8 @@ global.fetch=async(url,opts={})=>{
     return Response.json({updateTime,fields:{environment:str('test'),revision:{integerValue:String(rev)},membersJson:str(JSON.stringify(members))}});
   }
   if(u.pathname.endsWith('/whatsapp-test-inbox')){
-    const message=(key,conversationId,body)=>({name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-inbox/'+key.repeat(64),fields:{environment:str('test'),conversation:str('test-recipient'),...(conversationId?{conversationId:str(conversationId)}:{}),direction:str('incoming'),status:str('received'),body:str(body),createdAt:{timestampValue:stamp}}});
-    if(u.searchParams.get('pageToken')==='fixture-next')return Response.json({documents:[message('d',id1,'Histórico fictício')]});
+    const message=(key,conversationId,body,at=stamp)=>({name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-inbox/'+key.repeat(64),fields:{environment:str('test'),conversation:str('test-recipient'),...(conversationId?{conversationId:str(conversationId)}:{}),direction:str('incoming'),status:str('received'),body:str(body),createdAt:{timestampValue:at}}});
+    if(u.searchParams.get('pageToken')==='fixture-next')return Response.json({documents:[message('d',id1,'Histórico fictício'),...(openingFixture?[message('1',id1,'Mensagem inicial','2026-12-31T23:59:59.000Z'),message('2',id1,'Ciclo anterior','2026-12-31T23:59:58.000Z')]:[])]});
     return Response.json({documents:[message('e',id2,'Outra conversa'),message('f',null,'Histórico legado sem identificação')],nextPageToken:'fixture-next'});
   }
   if(u.pathname.endsWith('/whatsapp-test-human-handoffs'))return Response.json({documents:[...records.values()]});
@@ -108,10 +108,13 @@ async function main(){
  assert.equal((await selectedHistory(finance,id2)).status,403);
  assert.equal((await selectedHistory(appointments,id1)).status,403);
  records.delete(id2);
+ openingFixture=true;
+ records.get(id1).fields.openingMessageKey=str('1'.repeat(64));
+ const opening=await (await inboxGet(finance)).json();assert.deepEqual(opening.messages.map(m=>m.body),['Mensagem inicial','Histórico fictício']);
  const result=await inbox.PATCH(transferReq(finance,move));assert.equal(result.status,200);const moved=(await result.json()).item;
  assert.equal(moved.status,'pendente');assert.equal(moved.sector,'agendamento');assert.equal(moved.assigneeUid,appointments);assert.equal(moved.createdAt,stamp);
  assert.equal((await inboxGet(finance)).status,403);
- const dest=await (await inboxGet(appointments)).json();assert.deepEqual(dest.messages.map(m=>m.body),['Histórico fictício']);assert.equal(dest.transfer.assignee,'Teste 02');
+ const dest=await (await inboxGet(appointments)).json();assert.deepEqual(dest.messages.map(m=>m.body),['Mensagem inicial','Histórico fictício']);assert.equal(moved.openingMessageKey,'1'.repeat(64));openingFixture=false;assert.equal(dest.transfer.assignee,'Teste 02');
  assert(shared.pendingTeamNotice((await get(appointments)).items,new Set()).hasNew);
  assert.equal((await inbox.PATCH(transferReq(manager,move))).status,409); // stale revision
  assert.equal((await patch(appointments,{action:'handoff',id:id1,status:'em_atendimento'})).status,200);
