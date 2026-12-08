@@ -2,7 +2,7 @@
 // Deploy only this directory as a separate public service, never the CRM.
 // Configuration is server-only. No message bodies, contacts or secrets are retained.
 import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
-import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,defaultOfficeHours,isBusinessHours as configuredBusinessHours,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
+import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,humanHandoffSector,defaultOfficeHours,isBusinessHours as configuredBusinessHours,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
 
 import {inboundPreview,recordInbox,conversationId} from '../lib/inbox.mjs';
 
@@ -463,7 +463,7 @@ async function handler(request) {
             const category=classifyTestMessage(message);
             triageCounts[category]=(triageCounts[category]??0)+1;
             const candidate=replyCandidate(message,office.notice,outbound);
-            if(candidate)replies.push({...candidate,outsideOffice:true,sector:intent.human?systemSector(knowledge,'handoffReply'):category,intent:{human:intent.human}});
+            if(candidate)replies.push({...candidate,outsideOffice:true,sector:intent.human?humanHandoffSector(message,knowledge):category,intent:{human:intent.human}});
             continue;
           }
           const category = classifyTestMessage(message);
