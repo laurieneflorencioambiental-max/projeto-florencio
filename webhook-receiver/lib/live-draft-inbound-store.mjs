@@ -1,5 +1,6 @@
 import {createHmac,createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
 import {validLivePhoneId} from './production-budget.mjs';
+import {planLiveRoundRobin} from './live-draft-routing.mjs';
 const DB='crm-whatsapp-live';
 const sectors=new Set(['agendamento','documentos','comercial','financeiro','area_tecnica','central_relacionamento']);
 const opaque=/^[a-f0-9]{64}$/;
@@ -51,7 +52,7 @@ export function createLiveDraftInboundStore({projectId,databaseId,accessToken,co
    const marker=await read(markerPath);
    if(marker){if(!validDoc(marker,{kind:'inbound-event',conversationKey}))return fail();return {status:'duplicate'};}
    const current=await read(convPath);
-   let fields,opened=true;
+   let fields,opened=true,assignment=null;
    if(current){
     if(!validDoc(current,{phoneNumberId,conversationKey}))return fail();
     const f=current.fields,prior=f.status?.stringValue,last=Date.parse(f.lastInboundAt?.timestampValue??'');
@@ -64,9 +65,10 @@ export function createLiveDraftInboundStore({projectId,databaseId,accessToken,co
      opened=false;fields={lastInboundAt:ts(new Date(Math.max(last,time)).toISOString()),updatedAt:ts(new Date(clock()).toISOString())};
     }
    }
-   if(opened)fields={environment:sv('live'),schemaVersion:iv(1),conversationKey:sv(conversationKey),phoneNumberId:sv(phoneNumberId),sector:sv(sector),status:sv('pendente'),assigneeKey:nil,protectedContact:sv(seal(ekey,phoneNumberId,conversationKey,senderDigits)),openedAt:ts(receivedAt),lastInboundAt:ts(receivedAt),updatedAt:ts(new Date(clock()).toISOString()),closedAt:nil};
+   if(opened&&policy.fields.roundRobinEnabled?.booleanValue===true){try{assignment=await planLiveRoundRobin({sector,read,root,clock});}catch{assignment=null;}}
+   if(opened)fields={environment:sv('live'),schemaVersion:iv(1),conversationKey:sv(conversationKey),phoneNumberId:sv(phoneNumberId),sector:sv(sector),status:sv('pendente'),assigneeKey:assignment?sv(assignment.memberKey):nil,protectedContact:sv(seal(ekey,phoneNumberId,conversationKey,senderDigits)),openedAt:ts(receivedAt),lastInboundAt:ts(receivedAt),updatedAt:ts(new Date(clock()).toISOString()),closedAt:nil};
    const markerFields={environment:sv('live'),schemaVersion:iv(1),kind:sv('inbound-event'),conversationKey:sv(conversationKey),receivedAt:ts(receivedAt)};
-   const writes=[{update:{name:root+'/'+convPath,fields},...(current?{updateMask:{fieldPaths:Object.keys(fields)},currentDocument:{updateTime:current.updateTime}}:{currentDocument:{exists:false}})},{update:{name:root+'/'+markerPath,fields:markerFields},currentDocument:{exists:false}}];
+   const writes=[{update:{name:root+'/'+convPath,fields},...(current?{updateMask:{fieldPaths:Object.keys(fields)},currentDocument:{updateTime:current.updateTime}}:{currentDocument:{exists:false}})},{update:{name:root+'/'+markerPath,fields:markerFields},currentDocument:{exists:false}},...(assignment?.writes??[])];
    let r;try{r=await request(base+':commit',{method:'POST',headers,body:JSON.stringify({writes}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});}catch{return fail();}
    if(r.ok)return {status:opened?'opened':'updated',conversationKey};
    if(conflict(r))continue;

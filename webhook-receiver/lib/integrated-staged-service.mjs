@@ -2,6 +2,7 @@ import {createHmac} from 'node:crypto';
 import {createLiveDraftInboundStore,openProtectedContact} from './live-draft-inbound-store.mjs';
 import {createStagedInboundHandler} from './staged-inbound-handler.mjs';
 import {createLiveDraftLifecycle} from './live-draft-lifecycle.mjs';
+import {createLiveDraftRoutingAdmin} from './live-draft-routing.mjs';
 import {createLiveDraftReader} from './live-draft-reader.mjs';
 import {createBudgetStore} from './production-budget.mjs';
 import {createAuthenticatedStagedGateway} from './authenticated-staged-gateway.mjs';
@@ -14,6 +15,7 @@ export function createIntegratedStagedService({mode,projectId,databaseId,accessT
  const store=createLiveDraftInboundStore({...shared,conversationSecret,contactSecret});
  const receive=createStagedInboundHandler({mode,wabaId,phoneNumberId,appSecret,store});
  const transition=createLiveDraftLifecycle({...shared,mode,conversationSecret,adminUids});
+ const routingAdmin=createLiveDraftRoutingAdmin({...shared,mode,conversationSecret,adminUids});
  const reader=createLiveDraftReader({...shared,conversationKeySecret:conversationSecret,adminUids,includeProtectedContact:true});
  const budgetStore=createBudgetStore({...shared,secret:budgetSecret});
  // Confirm that the protected contact is bound to the selected conversation.
@@ -35,5 +37,5 @@ export function createIntegratedStagedService({mode,projectId,databaseId,accessT
   // Shape of a text-only service message; delivered to mock provider only.
   return simulateProvider({phoneNumberId:input.phoneNumberId,message:{messaging_product:'whatsapp',recipient_type:'individual',to:recipient,type:'text',text:{preview_url:false,body:input.body}}});
  }});
- return {receive,send,transition};
+ return {receive,send,transition,routingAdmin};
 }
