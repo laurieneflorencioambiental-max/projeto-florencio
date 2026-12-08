@@ -159,6 +159,7 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies,
       reason:{stringValue:escalate?(intent.human?'human_requested':intent.review?'unmatched_rule':'address_insistence'):'address_info'},
       botReplyDigest:candidate.confirmable&&!escalate?{stringValue:createHmac('sha256',secret).update('reply:').update(candidate.id).digest('hex')}:{nullValue:null},lastEventDigest:{stringValue:event},lastAddressAt:{timestampValue:now},
       createdAt:{timestampValue:now},updatedAt:{timestampValue:now},
+      openingMessageKey:escalate?{stringValue:createHmac('sha256',secret).update('inbox:incoming:').update(candidate.id).digest('hex')}:{nullValue:null},
       metricsVersion:{integerValue:escalate?'1':'0'},initialSector:{stringValue:sector},firstAssumedAt:{nullValue:null},
       transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}
     };
@@ -227,7 +228,7 @@ async function pauseFromManualEcho(candidate,config,accessToken,secret,expectedU
       lastManualDigest:{stringValue:event},lastManualAt:{timestampValue:new Date(candidate.sentAt).toISOString()},
       createdAt:active?(f.createdAt??{timestampValue:now}):{timestampValue:now},
       updatedAt:{timestampValue:now},
-      ...(!active?{metricsVersion:{integerValue:'1'},initialSector:{stringValue:sector},firstAssumedAt:{timestampValue:now},transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}}:tracked&&status==='pendente'?{firstAssumedAt:f.firstAssumedAt?.timestampValue?f.firstAssumedAt:{timestampValue:now},assumptions:{mapValue:{fields:assumptions}}}:{})
+      ...(!active?{openingMessageKey:{nullValue:null},metricsVersion:{integerValue:'1'},initialSector:{stringValue:sector},firstAssumedAt:{timestampValue:now},transferCount:{integerValue:'0'},transferRoutes:{mapValue:{fields:{}}},assumptions:{mapValue:{fields:{}}}}:tracked&&status==='pendente'?{firstAssumedAt:f.firstAssumedAt?.timestampValue?f.firstAssumedAt:{timestampValue:now},assumptions:{mapValue:{fields:assumptions}}}:{})
     };
     const url=new URL(doc?docUrl:collection);
     if(doc){url.searchParams.set('currentDocument.updateTime',doc.updateTime);for(const field of Object.keys(fields))url.searchParams.append('updateMask.fieldPaths',field);}
