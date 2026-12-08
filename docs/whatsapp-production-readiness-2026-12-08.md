@@ -89,3 +89,11 @@ Referência técnica: https://docs.cloud.google.com/firestore/docs/reference/res
 - Painel de gestão oferece botão Executar homologação integrada. O cenário não utiliza segredos, credenciais, Firestore real, contatos reais, acesso a Meta ou gravação persistente. Cada execução começa vazia.
 - Três novos testes offline incluem validação de campos e identidade nas rotas de gestão e cenário completo. Suíte local: 70/70. Fixture de build verifica a própria rota Next.js com Firebase simulado e bloqueio em produção.
 - Próximas pendências: configuração e revisão de segurança do ambiente live real, transporte oficial, métricas live, homologação com dois contatos autorizados e aprovação explícita para go-live (sem alterar configuração comercial neste estágio).
+
+## Transporte oficial preparado e infraestrutura comercial — 08/12/2026
+
+- `prepared-meta-service-transport.mjs`: contrato interno da API oficial de texto, com método POST e destino Graph versionado fixo, ausência de redirects e timeout. Apenas modo simulation, token fictício com prefixo fixture e função de transporte injetada. Não tem fetch padrão, credencial real, rota live ou ativação. A homologação do painel agora usa o formato da API com transporte em memória após a reserva do orçamento.
+- Resultado aceito exige identificador de mensagem válido e é representado por chave HMAC opaca; não equivale a entrega. Rejeição explícita retorna somente código numérico. Timeout, 408, resposta inválida, erro de servidor ou resultado ambíguo não são repetidos automaticamente e continuam contados no orçamento.
+- `prepared-delivery-status.mjs`: projeção em memória de sent/delivered/read/failed a partir da chave derivada do evento. Ignora dados brutos de cliente/erros; estados atrasados não rebaixam entrega ou leitura confirmada. Ainda não há persistência de recibos live nem integração com webhook comercial.
+- Nova variável rascunho WHATSAPP_LIVE_DELIVERY_KEY, independente das outras chaves. Sem segredos no Git. Oito etapas de preparação permanecem descritas no documento de provisionamento.
+- Sete novos testes offline, total 77/77. Nenhuma chamada à Graph API real e nenhum envio. Infraestrutura, configuração da conta Meta e ativação continuam dependendo de aprovação e verificação real.

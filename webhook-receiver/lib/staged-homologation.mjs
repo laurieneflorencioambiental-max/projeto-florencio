@@ -1,5 +1,6 @@
 import {createHmac,randomBytes} from 'node:crypto';
 import {createIntegratedStagedService} from './integrated-staged-service.mjs';
+import {createPreparedMetaServiceTransport} from './prepared-meta-service-transport.mjs';
 // A fresh in-memory synthetic scenario per call. Never uses process.env,
 // real databases, real account identifiers or network transport.
 export async function runStagedHomologation(){
@@ -29,7 +30,12 @@ export async function runStagedHomologation(){
   for(const w of writes){const old=docs.get(w.update.name);docs.set(w.update.name,{fields:w.updateMask?{...old?.fields,...w.update.fields}:w.update.fields,updateTime:'v'+(++version)});}
   return Response.json({});
  };
- const service=createIntegratedStagedService({mode:'simulation',projectId:'synthetic-project',databaseId:'crm-whatsapp-live',accessToken:'fixture-token',conversationSecret,contactSecret,budgetSecret,adminUids:[manager],wabaId:waba,phoneNumberId:phone,appSecret,expectedOrigin:origin,verifyIdentity:async bearer=>{const uid=bearer.slice(7);if(![manager,a,b,c].includes(uid))throw Error('FIXTURE_AUTH');return uid;},request:simulatedStorage,simulateProvider:async input=>{attempts.push(input.message.to);return {status:'accepted'};},clock:()=>now});
+ // Exercise the official API request shape, without sending anything to the network.
+ const simulateProvider=createPreparedMetaServiceTransport({mode:'simulation',phoneNumberId:phone,graphVersion:'v27.0',fixtureToken:'fixture-transport-test',correlationSecret:randomBytes(32).toString('base64'),request:async(url,opts)=>{
+  const target=new URL(url);if(target.hostname!=='graph.facebook.com'||target.pathname!=='/v27.0/'+phone+'/messages'||opts.method!=='POST'||opts.redirect!=='error')throw Error('FIXTURE_TRANSPORT');
+  const message=JSON.parse(opts.body);attempts.push(message.to);return Response.json({messaging_product:'whatsapp',messages:[{id:'wamid.fixture-accepted-'+attempts.length}]});
+ }});
+ const service=createIntegratedStagedService({mode:'simulation',projectId:'synthetic-project',databaseId:'crm-whatsapp-live',accessToken:'fixture-token',conversationSecret,contactSecret,budgetSecret,adminUids:[manager],wabaId:waba,phoneNumberId:phone,appSecret,expectedOrigin:origin,verifyIdentity:async bearer=>{const uid=bearer.slice(7);if(![manager,a,b,c].includes(uid))throw Error('FIXTURE_AUTH');return uid;},request:simulatedStorage,simulateProvider,clock:()=>now});
  const post=(uid,body)=>new Request(origin+'/fixture',{method:'POST',headers:{authorization:'Bearer '+uid,origin,'content-type':'application/json'},body:JSON.stringify(body)});
  const check=[];
  function record(id,passed){check.push({id,passed:!!passed});}
