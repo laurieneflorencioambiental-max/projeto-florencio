@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
 import {routeTestReply,pauseFromManualEcho} from '../api/webhook.mjs';
 import {conversationId} from '../lib/inbox.mjs';
 
@@ -31,6 +32,8 @@ test('simultaneous fictitious customers rotate across available members and reta
   const handoff=(id,c)=>routeTestReply({id,body:'fictitious request',sector:'financeiro',intent:{human:true}},c,token,secret,{handoffReply:'human'});
   assert.deepEqual(await Promise.all([handoff('wamid.fixtureA',configA),handoff('wamid.fixtureB',configB)]),['human','human']);
   const a=docs.get(key(configA)),b=docs.get(key(configB));
+  assert.equal(a.fields.openingMessageKey.stringValue,createHmac('sha256',secret).update('inbox:incoming:wamid.fixtureA').digest('hex'));
+  assert.equal(b.fields.openingMessageKey.stringValue,createHmac('sha256',secret).update('inbox:incoming:wamid.fixtureB').digest('hex'));
   assert.deepEqual(new Set([a.fields.assigneeUid.stringValue,b.fields.assigneeUid.stringValue]),new Set(['fake1','fake2']));
   assert(conflicts>=1,'concurrent rotation must retry a stale precondition');
   const cursor=docs.get('whatsapp-test-team-rotation/financeiro').updateTime;
