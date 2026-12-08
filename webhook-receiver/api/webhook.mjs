@@ -127,14 +127,25 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies,
     if(!escalate && withinAddressWindow && f.lastEventDigest?.stringValue===event) return candidate.body;
     const now=new Date().toISOString();
     const sector=(intent.resistance&&!intent.address&&!intent.human&&!intent.review&&withinAddressWindow&&SECTORS.includes(f.sector?.stringValue))?f.sector.stringValue:candidate.sector;
-    // Keep one independent rotation cursor per sector on the test-recipient state.
+    // Retain legacy per-conversation cursors for compatibility with old test rosters.
+    let sharedRotation=null;
     const cursors={};
     for(const s of SECTORS){const v=f.rotation?.mapValue?.fields?.[s]?.stringValue;if(/^Teste [0-9]{2}$/.test(v??''))cursors[s]=v;}
     let assignee=null,assigneeUid=null;
     if(escalate){
       try{
         const {members,revision}=await readTestMembers(project,accessToken);
-        if(revision>0){const member=chooseAvailableMember(members,sector,cursors[sector]);if(member){assignee=member.label;assigneeUid=member.uid;}}
+        if(revision>0){
+          if(!SECTORS.includes(sector))throw Error('invalid_sector');
+          const path='whatsapp-test-team-rotation/'+sector;
+          const base='https://firestore.googleapis.com/v1/projects/'+project+'/databases/crm-whatsapp/documents/';
+          const response=await fetch(base+path,{headers:auth,redirect:'error',signal:AbortSignal.timeout(8000)});
+          if(!response.ok&&response.status!==404)throw Error('rotation_read_failed');
+          const previous=response.ok?await response.json():null;
+          if(previous&&(previous.fields?.environment?.stringValue!=='test'||typeof previous.updateTime!=='string'))throw Error('rotation_invalid');
+          const member=chooseAvailableMember(members,sector,previous?.fields?.lastAssigned?.stringValue);
+          if(member){assignee=member.label;assigneeUid=member.uid;sharedRotation={path,previous};}
+        }
         else{const {roster}=await readTestRoster(project,accessToken);assignee=chooseTestAttendant(roster,sector,cursors[sector]);}
         if(assignee)cursors[sector]=assignee;
       }catch{console.warn('[WhatsApp test] roster unavailable; manual assignment required');}
@@ -156,7 +167,14 @@ async function routeTestReply(candidate,config,accessToken,secret,systemReplies,
       url.searchParams.set('currentDocument.updateTime',doc.updateTime);
       for(const field of Object.keys(fields)) url.searchParams.append('updateMask.fieldPaths',field);
     } else url.searchParams.set('documentId',key);
-    const write=await fetch(url,{method:doc?'PATCH':'POST',headers:auth,body:JSON.stringify({fields}),redirect:'error',signal:AbortSignal.timeout(8000)});
+    let write;
+    if(sharedRotation){
+      const prefix='projects/'+project+'/databases/crm-whatsapp/documents/';
+      const handoff={update:{name:prefix+'whatsapp-test-human-handoffs/'+key,fields},...(doc?{updateMask:{fieldPaths:Object.keys(fields)},currentDocument:{updateTime:doc.updateTime}}:{currentDocument:{exists:false}})};
+      const rotationFields={environment:{stringValue:'test'},lastAssigned:{stringValue:assignee},updatedAt:{timestampValue:now}};
+      const rotation={update:{name:prefix+sharedRotation.path,fields:rotationFields},...(sharedRotation.previous?{updateMask:{fieldPaths:Object.keys(rotationFields)},currentDocument:{updateTime:sharedRotation.previous.updateTime}}:{currentDocument:{exists:false}})};
+      write=await fetch('https://firestore.googleapis.com/v1/'+prefix.slice(0,-1)+':commit',{method:'POST',headers:auth,body:JSON.stringify({writes:[handoff,rotation]}),redirect:'error',signal:AbortSignal.timeout(8000)});
+    }else write=await fetch(url,{method:doc?'PATCH':'POST',headers:auth,body:JSON.stringify({fields}),redirect:'error',signal:AbortSignal.timeout(8000)});
     if([409,412].includes(write.status)) continue;
     if(!write.ok) throw new Error('handoff_write_failed');
     if(escalate) console.info('[WhatsApp test] human handoff queued');
