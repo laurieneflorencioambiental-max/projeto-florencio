@@ -1,6 +1,6 @@
-# Plano de provisionamento — WhatsApp CRM 2.0 (rascunho, 08/12/2026)
+# Plano de provisionamento — WhatsApp CRM 2.0 (08/12/2026)
 
-**Nenhuma etapa abaixo foi executada em produção.** Manter CRM 1.0 e receptor de testes operacionais. Não conectar o número oficial, criar banco ou ampliar IAM, habilitar backups/TTL, cadastrar cartão ou contratar serviços sem autorização específica.
+**Infraestrutura independente provisionada; nenhuma alteração no CRM 1.0 nem conexão com o número oficial.** Manter CRM 1.0 e receptor de testes operacionais. Não conectar o número oficial, criar banco ou ampliar IAM, habilitar backups/TTL, cadastrar cartão ou contratar serviços sem autorização específica.
 
 | Ordem | Recurso ou verificação | Critério de avanço |
 |---|---|---|
@@ -26,3 +26,9 @@
 
 ## Referência de rollback
 CRM 1.0: main, commit 38c4f4d8aee0c6918cdd67ce1f63a32763c91736, deployment de produção dpl_ErBjLM2UwWZqtY4cU8SKUnBqXzXW. Receptor de testes dpl_4DfhajqEtTZKyXAJV6yPPZPc9kx1. Não promover a branch de integração automaticamente.
+
+## Evidências — 08/12/2026
+- Firestore `crm-whatsapp-live` criado em `southamerica-east1`, edição Standard, vazio; regras ativas negam toda leitura/gravação por clientes diretamente. Atualizações em tempo real, recuperação pontual e backups programados desativados. Nenhuma migração ou exclusão.
+- Conta de serviço `crm-whatsapp-live` criada sem chave ou papel atribuído. Pendente exclusivamente `roles/datastore.user` condicionado a `resource.name == "projects/studio-4254367347-1a796/databases/crm-whatsapp-live"`. Não conceder papel sem condição.
+- Projeto isolado Vercel `crm-florencio-whatsapp-live` (`prj_4LO7f5YBKdKRv8Euhu2NiAzKEumb`): deployment `dpl_5rzGmyaopALgj7JrhT6J8xYymDi7` READY. Stub sem conexão ao Firestore/Meta e sem variáveis secretas. GET `/api/webhook` e GET `/api/inbox-v2` validados: ambos HTTP 503, `{"status":"disabled","activationAllowed":false}`, `Cache-Control: no-store`. O stub nunca processa requisições. Não representa implementação do transporte real.
+- Deployments preservados: CRM 1.0 `dpl_ErBjLM2UwWZqtY4cU8SKUnBqXzXW` READY, receptor de testes `dpl_4DfhajqEtTZKyXAJV6yPPZPc9kx1` READY. Sem alteração de plano/cartão.
