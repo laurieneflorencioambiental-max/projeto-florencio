@@ -41,7 +41,7 @@ export async function GET(req:NextRequest){
    if(!response.ok)throw Error('STORAGE');const data=await response.json();
    const matching=(Array.isArray(data.documents)?data.documents:[]).flatMap((doc:Doc)=>{
     const f=doc.fields??{},id=doc.name?.split('/').pop()??'',at=f.createdAt?.timestampValue??'',direction=f.direction?.stringValue??'',status=f.status?.stringValue??'',body=f.body?.stringValue??'';
-    if(f.conversationId?.stringValue!==conversationId||!/^[a-f0-9]{64}$/.test(id)||f.environment?.stringValue!=='test'||f.conversation?.stringValue!=='test-recipient'||!['incoming','automatic','manual','device'].includes(direction)||!['received','accepted','claimed','rejected','uncertain'].includes(status)||!Number.isFinite(Date.parse(at))||body.length>8000||(auth.since!==null&&Date.parse(at)<auth.since))return [];
+    if(f.conversationId?.stringValue!==conversationId||!/^[a-f0-9]{64}$/.test(id)||f.environment?.stringValue!=='test'||f.conversation?.stringValue!=='test-recipient'||!['incoming','automatic','manual','device'].includes(direction)||!['received','accepted','claimed','rejected','uncertain'].includes(status)||!Number.isFinite(Date.parse(at))||body.length>8000||(auth.since!==null&&Date.parse(at)<auth.since&&!(direction==='incoming'&&id===auth.active?.openingMessageKey)))return [];
     return [{id,at,direction,status,body}];
    });
    messages.push(...matching);
