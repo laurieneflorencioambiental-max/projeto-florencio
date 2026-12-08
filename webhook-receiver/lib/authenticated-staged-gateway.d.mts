@@ -1,0 +1,4 @@
+type State={environment:'live-draft';actorUid:string;conversationKey:string;moduleEnabled:boolean;canSend:boolean;status:string;phoneNumberId:string;monthlyLimit:number;lastInboundAt:string};
+type Reservation={reserved:boolean;reason?:string;period?:string;remaining?:number};
+export type StagedGatewayOptions={expectedOrigin:string;verifyIdentity:(authorization:string)=>Promise<string>;budgetStore:{reserve:(input:{phoneNumberId:string;requestId:string;limit:number})=>Promise<Reservation>};loadAuthorizedConversation:(input:{actorUid:string;conversationKey:string})=>Promise<State|null>;simulateTransport:(input:{conversationKey:string;body:string})=>Promise<{status:string}>;clock?:()=>number};
+export function createAuthenticatedStagedGateway(options:StagedGatewayOptions):(request:Request)=>Promise<Response>;

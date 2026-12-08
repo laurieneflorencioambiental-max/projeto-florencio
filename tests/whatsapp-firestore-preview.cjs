@@ -13,6 +13,21 @@ async function main() {
   if (appointments.status !== 0) throw new Error('APPOINTMENT_FIXTURE_FAILED');
   const team = require('node:child_process').spawnSync(process.execPath, [require('node:path').join(__dirname, 'whatsapp-team.cjs')], {stdio:'inherit'});
   if (team.status !== 0) throw new Error('TEAM_FIXTURE_FAILED');
+  // All receiver tests and the live-draft auth composition are offline.
+  // Do not inherit the Vercel credentials into the synthetic subprocesses.
+  const path=require('node:path'),fs=require('node:fs'),spawn=require('node:child_process').spawnSync;
+  const offlineEnv={NODE_ENV:'test',TZ:'UTC'};
+  for(const key of ['PATH','SystemRoot','TEMP','TMP','HOME','USERPROFILE'])if(process.env[key])offlineEnv[key]=process.env[key];
+  const draft = spawn(process.execPath,[path.join(__dirname,'whatsapp-live-draft.cjs')],{stdio:'inherit',env:offlineEnv});
+  if(draft.status!==0)throw Error('LIVE_DRAFT_FIXTURE_FAILED');
+  const folder=path.join(__dirname,'../webhook-receiver/tests');
+  const testFiles=fs.readdirSync(folder).filter(n=>n.endsWith('.test.mjs')).sort().map(n=>path.join(folder,n));
+  if(!testFiles.length)throw Error('RECEIVER_FIXTURES_MISSING');
+  const receiver=spawn(process.execPath,['--test',...testFiles],{encoding:'utf8',env:offlineEnv,maxBuffer:4*1024*1024});
+  if(receiver.status!==0){console.error((receiver.stdout??'').slice(-4000),(receiver.stderr??'').slice(-2000));throw Error('RECEIVER_FIXTURES_FAILED');}
+  const counts=(receiver.stdout??'').split(/\r?\n/).filter(l=>/^(?:#|ℹ)\s+(tests|pass|fail)\s+\d+$/.test(l.trim()));
+  console.log('[WhatsApp receiver] PASS: '+counts.join('; '));
+
   const project = process.env.WHATSAPP_FIRESTORE_PROJECT_ID;
   const email = process.env.WHATSAPP_FIRESTORE_CLIENT_EMAIL;
   const key = process.env.WHATSAPP_FIRESTORE_PRIVATE_KEY;
