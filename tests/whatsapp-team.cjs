@@ -13,7 +13,7 @@ function load(relative){
   const out=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});
   assert.equal(out.diagnostics.length,0);
   const m={exports:{}};
-  const localRequire=id=>id==='server-only'?{}:id==='next/server'?{NextResponse:{json:(body,options)=>Response.json(body,options)}}:id.startsWith('@/lib/')?load('src/'+id.slice(2)):id.endsWith('/training.mjs')?shared:id.startsWith('./')?load(path.posix.join(path.posix.dirname(relative),id)):require(id);
+  const localRequire=id=>id==='server-only'?{}:id==='next/server'?{NextResponse:{json:(body,options)=>Response.json(body,options)}}:id.startsWith('@/lib/')?load('src/'+id.slice(2)):id.endsWith('/training.mjs')?shared:id.endsWith('/module-control.mjs')?require('../webhook-receiver/lib/module-control.mjs'):id.startsWith('./')?load(path.posix.join(path.posix.dirname(relative),id)):require(id);
   new Function('require','module','exports',out.outputText)(localRequire,m,m.exports);
   return cache[relative]=m.exports;
 }

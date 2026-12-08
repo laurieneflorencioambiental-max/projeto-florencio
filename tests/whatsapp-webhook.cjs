@@ -10,11 +10,14 @@ const out = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.Co
 assert.equal(out.diagnostics.length,0);
 const moduleFixture = {exports:{}};
 const receipts = [];
+let moduleEnabled=true;
 const req = id => id === 'next/server'
   ? {NextResponse: Response}
   : id === '@/lib/whatsapp/storage.server'
     ? {persistTestWebhookReceipt: async input => { receipts.push(input); }}
-    : require(id);
+    : id === '@/lib/whatsapp/module-control.server'
+      ? {requireModuleEnabled:async()=>{if(!moduleEnabled)throw Error('MODULE_DISABLED');}}
+      : require(id);
 new Function('require','module','exports',out.outputText)(req,moduleFixture,moduleFixture.exports);
 const {GET,POST} = moduleFixture.exports;
 const secret = 'mock-fixture-secret-not-a-real-credential';
@@ -38,6 +41,8 @@ function signedRequest(data) {
   const unrelated = {...fixture,entry:[{...fixture.entry[0],id:'000'}]};
   assert.equal((await POST(signedRequest(unrelated))).status,200);assert.equal(receipts.length,1);
   assert.equal((await POST(new Request(url,{method:'POST',body:'{}'}))).status,403);
+  moduleEnabled=false;
+  const paused=await POST(signedRequest(fixture));assert.equal(paused.status,200);assert.equal(await paused.text(),'paused');assert.equal(receipts.length,1);
   process.env.WHATSAPP_WEBHOOK_TEST_ENABLED='false';
   assert.equal((await POST(signedRequest(fixture))).status,503);
   console.log('[WhatsApp webhook] PASS: verification, signed test fixture, isolation and disabled gate');
