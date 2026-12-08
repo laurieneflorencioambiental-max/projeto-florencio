@@ -51,6 +51,7 @@ test('signed test echo reaches pause handler; foreign assets and delivery status
    calls++;const u=new URL(url);
    if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'fake'});
    assert.equal(u.hostname,'firestore.googleapis.com');
+  if(u.pathname.endsWith('/whatsapp-test-control/module'))return new Response(null,{status:404});
    if(opts.method==='POST'){if(u.pathname.endsWith('/whatsapp-test-inbox'))return Response.json({});writes++;const fields=JSON.parse(opts.body).fields;assert.equal(fields.status.stringValue,'em_atendimento');assert.equal(fields.reason.stringValue,'manual_reply');return Response.json({});}
    return new Response(null,{status:404});
  };

@@ -1,3 +1,4 @@
+import {requireModuleEnabled} from '@/lib/whatsapp/module-control.server';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireWhatsAppAdministrator } from '@/lib/whatsapp/admin.server';
 import { parseAppointmentInput, parseAppointmentStatus } from '@/lib/whatsapp/appointment-intake';
@@ -19,6 +20,7 @@ async function guard(req:NextRequest,mutating:boolean) {
     console.warn('[whatsapp-appointments] '+(unavailable?'authorization_unavailable':'authorization_denied'));
     return unavailable?reply(503,{status:'unavailable'}):reply(403,{status:'forbidden'});
   }
+  try{await requireModuleEnabled();}catch(e){return reply(503,{status:e instanceof Error&&e.message==='MODULE_DISABLED'?'disabled':'unavailable'});}
   return null;
 }
 async function bodyOf(req:NextRequest):Promise<Record<string,unknown>> {

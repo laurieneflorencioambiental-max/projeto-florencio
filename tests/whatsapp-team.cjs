@@ -22,7 +22,7 @@ const manager='manager-fake',finance='finance-fake',appointments='appointments-f
 const f={uid:finance,label:'Teste 01',sectors:['financeiro'],availability:'available'};
 const a={uid:appointments,label:'Teste 02',sectors:['agendamento'],availability:'available'};
 const str=stringValue=>({stringValue});
-let rev=1,version=1,members=[f,a],openingFixture=false;
+let rev=1,version=1,members=[f,a],openingFixture=false,moduleDoc=null;
 const id1='a'.repeat(64),id2='b'.repeat(64),id3='c'.repeat(64);
 function handoff(id,sector,assigneeUid,assignee){
  return {name:'projects/mock-project/databases/crm-whatsapp/documents/whatsapp-test-human-handoffs/'+id,updateTime:stamp,fields:{environment:str('test'),sector:str(sector),status:str('pendente'),reason:str('human_requested'),assigneeUid:str(assigneeUid),assignee:str(assignee),createdAt:{timestampValue:stamp},updatedAt:{timestampValue:stamp}}};
@@ -42,6 +42,7 @@ global.fetch=async(url,opts={})=>{
   assert.equal(u.hostname,'firestore.googleapis.com');
   if(u.pathname.endsWith('/databases/crm-whatsapp/documents:commit')){const writes=JSON.parse(opts.body).writes;assert.equal(writes.length,2);const doc=records.get(writes[0].update.name.split('/').pop());assert.equal(writes[0].currentDocument.updateTime,doc.updateTime);assert.equal(writes[1].currentDocument.exists,false);doc.fields={...doc.fields,...writes[0].update.fields};archives.push(writes[1].update);return Response.json({writeResults:[{},{}]});}
   assert(u.pathname.includes('/projects/mock-project/databases/crm-whatsapp/documents/'));
+  if(u.pathname.includes('/whatsapp-test-control')){if(method==='GET')return moduleDoc?Response.json(moduleDoc):new Response(null,{status:404});if(method==='POST')assert.equal(u.searchParams.get('documentId'),'module');else assert.equal(u.searchParams.get('currentDocument.updateTime'),moduleDoc.updateTime);moduleDoc={fields:JSON.parse(opts.body).fields,updateTime:new Date(Date.parse(stamp)+Number(JSON.parse(opts.body).fields.revision.integerValue)*1000).toISOString()};return Response.json(moduleDoc);}
   if(u.pathname.endsWith('/whatsapp-test-reply-attempts'))return Response.json({documents:[{fields:{environment:str('test'),state:str('accepted'),createdAt:{timestampValue:new Date().toISOString()}}},{fields:{environment:str('production'),state:str('accepted'),createdAt:{timestampValue:new Date().toISOString()}}}]});
   if(u.pathname.endsWith('/whatsapp-test-service-metrics'))return Response.json({documents:archives});
   if(u.pathname.endsWith('/whatsapp-test-team/members')){
@@ -63,8 +64,22 @@ async function main(){
  const route=load('src/app/api/whatsapp/team/route');
  const req=(user,method='GET',body,requestOrigin=origin)=>new Request(origin+'/api/whatsapp/team',{method,headers:{Authorization:'Bearer '+user,Origin:requestOrigin,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
  const get=async user=>{const response=await route.GET(req(user));assert.equal(response.status,200);return response.json();};
+ const moduleAction=(user,enabled,revision,requestOrigin=origin)=>route.PATCH(req(user,'PATCH',{action:'module',enabled,revision},requestOrigin));
+ assert.equal((await get(manager)).module.enabled,true);
+ assert.equal((await moduleAction(finance,false,0)).status,403);
+ assert.equal((await moduleAction(manager,false,0,'https://wrong.example.test')).status,403);
+ assert.equal((await moduleAction(manager,false,0)).status,200);
+ assert.equal((await get(manager)).module.enabled,false);
+ assert.deepEqual((await get(finance)).items,[]);
+ assert.equal((await route.PATCH(req(finance,'PATCH',{action:'availability',availability:'busy'}))).status,503);
+ assert.equal((await load('src/app/api/whatsapp/inbox/route').GET(req(finance))).status,503);
+ assert.equal((await moduleAction(manager,true,0)).status,409);
+ assert.equal((await moduleAction(manager,true,1)).status,200);
+ assert.equal((await get(manager)).module.enabled,true);
+ assert.equal(records.size,3);
+
  const isolatedReq=(method='GET',body)=>new Request(origin+'/api/whatsapp/team',{method,headers:{Authorization:'Bearer isolated-fake','X-WhatsApp-Test-Auth':'isolated',Origin:origin,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
- const isolated=await route.GET(isolatedReq());assert.equal(isolated.status,200);assert.deepEqual(await isolated.json(),{uid:'testauth_isolated-fake',role:'unlinked',member:null,items:[]});
+ const isolated=await route.GET(isolatedReq());assert.equal(isolated.status,200);assert.deepEqual(await isolated.json(),{uid:'testauth_isolated-fake',role:'unlinked',member:null,items:[],moduleEnabled:true});
  assert.equal((await route.GET(req('isolated-fake'))).status,403);
  assert.equal((await route.PUT(isolatedReq('PUT',{revision:1,members:[]}))).status,403);
  const all=await get(manager);assert.equal(all.role,'manager');assert.equal(all.items.length,3);assert.equal(all.team.members.length,2);

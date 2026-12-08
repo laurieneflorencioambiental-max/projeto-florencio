@@ -1,3 +1,4 @@
+import {requireModuleEnabled} from '@/lib/whatsapp/module-control.server';
 import { NextRequest, NextResponse } from 'next/server';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { persistTestWebhookReceipt } from '@/lib/whatsapp/storage.server';
@@ -69,6 +70,7 @@ export async function POST(request: NextRequest) {
   }
   if (!messages && !statuses) return reply(200, 'ignored');
   try {
+    try{await requireModuleEnabled();}catch(e){if(e instanceof Error&&e.message==='MODULE_DISABLED')return reply(200,'paused');throw e;}
     await persistTestWebhookReceipt({digest: createHmac('sha256', secret).update('receipt:').update(raw).digest('hex'), messages, statuses});
     return reply(200, 'ok');
   } catch { return reply(503, 'retry'); }

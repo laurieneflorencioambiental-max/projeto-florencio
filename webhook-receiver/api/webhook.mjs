@@ -5,6 +5,7 @@ import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
 import {ASO_FORM,SERVICE_INFO,ADDRESS_REPLY,HANDOFF_REPLY,serviceIntent,serviceReply,classifyTestMessage,parseTestAppointment,analyzeNaturalAppointment,defaultKnowledge,validateKnowledge,safeForKnowledge,selectKnowledgeReply,systemSector,humanHandoffSector,defaultOfficeHours,isBusinessHours as configuredBusinessHours,SECTORS,readTestRoster,chooseTestAttendant,readTestMembers,chooseAvailableMember} from '../lib/training.mjs';
 
 import {inboundPreview,recordInbox,conversationId} from '../lib/inbox.mjs';
+import {readModuleControl} from '../lib/module-control.mjs';
 
 const project = 'studio-4254367347-1a796';
 const account = 'crm-whatsapp@studio-4254367347-1a796.iam.gserviceaccount.com';
@@ -445,7 +446,7 @@ async function handler(request) {
   }
   if(!manualEchoes.length&&!testChanges.some(change=>(Array.isArray(change.value.messages)&&change.value.messages.length)||(Array.isArray(change.value.statuses)&&change.value.statuses.length)))return reply(200,'ignored');
   let accessToken,knowledge;
-  try{accessToken=await getFirestoreToken();knowledge=testChanges.some(c=>Array.isArray(c.value.messages)&&c.value.messages.length)?await loadTestKnowledge(accessToken):defaultKnowledge();}
+  try{accessToken=await getFirestoreToken();if(!(await readModuleControl(project,accessToken)).enabled)return reply(200,'paused');knowledge=testChanges.some(c=>Array.isArray(c.value.messages)&&c.value.messages.length)?await loadTestKnowledge(accessToken):defaultKnowledge();}
   catch{console.error('[WhatsApp test] receipt storage failed');return reply(503,'retry');}
   const triageCounts = Object.create(null);
   const appointments=[];

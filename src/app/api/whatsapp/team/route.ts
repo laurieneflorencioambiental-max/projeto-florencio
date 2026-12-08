@@ -1,3 +1,4 @@
+import {getModuleControl,setModuleControl,requireModuleEnabled} from '@/lib/whatsapp/module-control.server';
 import {NextRequest,NextResponse} from 'next/server';
 import {requireWhatsAppIdentity,requireWhatsAppIsolatedIdentity,isWhatsAppAdministrator} from '@/lib/whatsapp/admin.server';
 import {getTeamMembers,saveTeamMembers,setMyAvailability} from '@/lib/whatsapp/team-storage.server';
@@ -18,10 +19,10 @@ async function identity(req:NextRequest,mutating:boolean){
 function failure(e:unknown){
   const reason=e instanceof Error?e.message:'';
   if(['MEMBERS_FORBIDDEN','HANDOFF_FORBIDDEN','ADMIN_UNAUTHORIZED'].includes(reason))return reply(403,{status:'forbidden'});
-  if(['MEMBERS_INVALID','HANDOFF_INVALID'].includes(reason)||e instanceof SyntaxError)return reply(400,{status:'invalid_input'});
-  if(['MEMBERS_CONFLICT','HANDOFF_CONFLICT'].includes(reason))return reply(409,{status:'conflict'});
+  if(['MEMBERS_INVALID','HANDOFF_INVALID','MODULE_INVALID'].includes(reason)||e instanceof SyntaxError)return reply(400,{status:'invalid_input'});
+  if(['MEMBERS_CONFLICT','HANDOFF_CONFLICT','MODULE_CONFLICT'].includes(reason))return reply(409,{status:'conflict'});
   if(reason==='HANDOFF_NOT_FOUND')return reply(404,{status:'not_found'});
-  return reply(503,{status:reason==='DISABLED'?'disabled':'unavailable'});
+  return reply(503,{status:['DISABLED','MODULE_DISABLED'].includes(reason)?'disabled':'unavailable'});
 }
 async function body(req:NextRequest){
   if(!req.headers.get('content-type')?.startsWith('application/json'))throw Error('MEMBERS_INVALID');
@@ -32,18 +33,19 @@ async function body(req:NextRequest){
 }
 export async function GET(req:NextRequest){
   try{
-    const {uid,manager}=await identity(req,false),team=await getTeamMembers();
+    const {uid,manager}=await identity(req,false),module=await getModuleControl(),team=await getTeamMembers();
     const member=team.members.find(m=>m.uid===uid)??null;
-    if(!manager&&!member)return reply(200,{uid,role:'unlinked',member:null,items:[]});
-    const items=await listTestHandoffs();
-    if(manager)return reply(200,{uid,role:'manager',team,member,items});
+    if(!manager&&!member)return reply(200,{uid,role:'unlinked',member:null,items:[],moduleEnabled:module.enabled});
+    const items=module.enabled?await listTestHandoffs():[];
+    if(manager)return reply(200,{uid,role:'manager',team,member,items,module,moduleEnabled:module.enabled});
     // Never return other users, other sectors, or unassigned conversations.
-    return reply(200,{uid,role:'member',member,items:items.filter(item=>memberMayAccess(item,member))});
+    return reply(200,{uid,role:'member',member,items:items.filter(item=>memberMayAccess(item,member)),moduleEnabled:module.enabled});
   }catch(e){return failure(e);}
 }
 export async function PUT(req:NextRequest){
   try{
     const {manager}=await identity(req,true);if(!manager)throw Error('MEMBERS_FORBIDDEN');
+    await requireModuleEnabled();
     const input=await body(req);
     if(Object.keys(input).some(k=>!['members','revision'].includes(k))||typeof input.revision!=='number'||!Number.isSafeInteger(input.revision)||input.revision<0)throw Error('MEMBERS_INVALID');
     return reply(200,{team:await saveTeamMembers(input.members,input.revision)});
@@ -52,6 +54,12 @@ export async function PUT(req:NextRequest){
 export async function PATCH(req:NextRequest){
   try{
     const {uid,manager}=await identity(req,true),input=await body(req);
+    if(input.action==='module'){
+      if(!manager)throw Error('MEMBERS_FORBIDDEN');
+      if(Object.keys(input).some(k=>!['action','enabled','revision'].includes(k))||typeof input.enabled!=='boolean'||typeof input.revision!=='number'||!Number.isSafeInteger(input.revision)||input.revision<0)throw Error('MODULE_INVALID');
+      return reply(200,{module:await setModuleControl(input.enabled,input.revision)});
+    }
+    await requireModuleEnabled();
     if(input.action==='availability'){
       if(Object.keys(input).some(k=>!['action','availability'].includes(k))||!['available','busy','unavailable'].includes(String(input.availability)))throw Error('MEMBERS_INVALID');
       return reply(200,{member:await setMyAvailability(uid,input.availability as TeamAvailability)});

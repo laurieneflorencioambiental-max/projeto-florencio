@@ -1,3 +1,4 @@
+import {requireModuleEnabled} from '@/lib/whatsapp/module-control.server';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireWhatsAppAdministrator } from '@/lib/whatsapp/admin.server';
 import { exchangeEmbeddedSignupCode } from '@/lib/whatsapp/embedded-signup.server';
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
   let uid: string;
   try { uid = await requireWhatsAppAdministrator(request.headers.get('authorization')); }
   catch { return reply(403, { status: 'forbidden' }); }
+  if(process.env.VERCEL_ENV==='preview'&&process.env.VERCEL_GIT_COMMIT_REF==='feat/whatsapp-embedded-signup'){try{await requireModuleEnabled();}catch{return reply(503,{status:'disabled'});}}
   if (!request.headers.get('content-type')?.startsWith('application/json')) return reply(415, { status: 'invalid_request' });
   let body;
   try {

@@ -1,3 +1,4 @@
+import {requireModuleEnabled} from '@/lib/whatsapp/module-control.server';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireWhatsAppAdministrator } from '@/lib/whatsapp/admin.server';
 import { listTestHandoffs, updateTestHandoffStatus, getTestRoster, saveTestRoster } from '@/lib/whatsapp/storage.server';
@@ -18,6 +19,7 @@ async function guard(req:NextRequest,mutating:boolean) {
     console.warn('[whatsapp-handoffs] '+(unavailable?'authorization_unavailable':'authorization_denied'));
     return unavailable?reply(503,{status:'unavailable'}):reply(403,{status:'forbidden'});
   }
+  try{await requireModuleEnabled();}catch(e){return reply(503,{status:e instanceof Error&&e.message==='MODULE_DISABLED'?'disabled':'unavailable'});}
   return null;
 }
 export async function GET(req:NextRequest) {

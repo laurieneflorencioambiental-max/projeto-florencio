@@ -2,6 +2,7 @@
 import {timingSafeEqual} from 'node:crypto';
 import {getFirestoreToken,replyConfigs,replyConfigForConversation,pauseFromManualEcho} from './webhook.mjs';
 import {fictionalText,recordInbox,updateInbox} from '../lib/inbox.mjs';
+import {readModuleControl} from '../lib/module-control.mjs';
 const respond=(status,body)=>Response.json(body,{status,headers:{'cache-control':'no-store'}});
 export default {async fetch(req){
  if(req.method!=='POST')return respond(405,{status:'method_not_allowed'});
@@ -19,6 +20,7 @@ export default {async fetch(req){
  let token,marker;
  try{
   token=await getFirestoreToken();
+  if(!(await readModuleControl('studio-4254367347-1a796',token)).enabled)return respond(503,{status:'disabled'});
   marker=await recordInbox({id,recipient:cfg.recipient,direction:'manual',body:'TESTE: '+body,status:'claimed',at:new Date().toISOString()},token,secret);
   if(!marker.created)return respond(409,{status:'already_claimed'});
   if(!await pauseFromManualEcho({id:'crm-'+id,sentAt:Date.now()},cfg,token,secret,memberUid))throw Error('manual_echo_conflict');

@@ -1,3 +1,4 @@
+import {requireModuleEnabled} from '@/lib/whatsapp/module-control.server';
 import {NextRequest,NextResponse} from 'next/server';
 import {requireWhatsAppIdentity,requireWhatsAppIsolatedIdentity,isWhatsAppAdministrator} from '@/lib/whatsapp/admin.server';
 import {getTeamMembers} from '@/lib/whatsapp/team-storage.server';
@@ -11,6 +12,7 @@ async function authorize(req:NextRequest,mutating:boolean){
  if(mutating&&(!process.env.WHATSAPP_SIGNUP_ORIGIN||req.headers.get('origin')!==process.env.WHATSAPP_SIGNUP_ORIGIN))throw Error('FORBIDDEN');
  const isolated=req.headers.get('x-whatsapp-test-auth')==='isolated';
  const uid=await (isolated?requireWhatsAppIsolatedIdentity(req.headers.get('authorization')):requireWhatsAppIdentity(req.headers.get('authorization')));
+ await requireModuleEnabled();
  const manager=!isolated&&isWhatsAppAdministrator(uid);
  const member=manager?null:(await getTeamMembers()).members.find(m=>m.uid===uid)??null;
  const conversations=(await listTestHandoffs()).filter(h=>h.status!=='resolvido'&&/^[a-f0-9]{64}$/.test(h.id)&&(manager||memberMayAccess(h,member)));
@@ -21,7 +23,7 @@ async function authorize(req:NextRequest,mutating:boolean){
  if(since!==null&&!Number.isFinite(since))throw Error('FORBIDDEN');
  return {manager,uid,since,active,conversations};
 }
-function fail(e:unknown){const code=e instanceof Error?e.message:'';if(['FORBIDDEN','ADMIN_UNAUTHORIZED'].includes(code))return reply(403,{status:'forbidden'});if(code==='TRANSFER_INVALID')return reply(400,{status:'invalid'});if(['TRANSFER_CONFLICT','TRANSFER_TARGET_UNAVAILABLE'].includes(code))return reply(409,{status:code==='TRANSFER_TARGET_UNAVAILABLE'?'target_unavailable':'conflict'});return reply(503,{status:'unavailable'});}
+function fail(e:unknown){const code=e instanceof Error?e.message:'';if(['FORBIDDEN','ADMIN_UNAUTHORIZED'].includes(code))return reply(403,{status:'forbidden'});if(code==='TRANSFER_INVALID')return reply(400,{status:'invalid'});if(['TRANSFER_CONFLICT','TRANSFER_TARGET_UNAVAILABLE'].includes(code))return reply(409,{status:code==='TRANSFER_TARGET_UNAVAILABLE'?'target_unavailable':'conflict'});return reply(503,{status:code==='MODULE_DISABLED'?'disabled':'unavailable'});}
 type Field={stringValue?:string;timestampValue?:string};
 type Doc={name?:string;fields?:Record<string,Field>};
 export async function GET(req:NextRequest){

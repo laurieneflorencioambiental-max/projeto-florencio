@@ -18,6 +18,7 @@ test('manual send claims once, pauses only allowed test recipient and keeps Meta
   if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'mock'});
   if(u.hostname==='graph.facebook.com'){assert(paused);const b=JSON.parse(opts.body);assert.equal(b.to,'5521999999999');assert.equal(b.text.body,'TESTE: Olá, teste interno.');sends++;return Response.json({messages:[{id:'wamid.out'}]});}
   assert.equal(u.hostname,'firestore.googleapis.com');
+  if(u.pathname.endsWith('/whatsapp-test-control/module'))return new Response(null,{status:404});
   if(u.pathname.includes('whatsapp-test-inbox')){
    if(opts.method==='POST'){if(claimed)return new Response(null,{status:409});claimed=true;return Response.json({});}
    saved=JSON.parse(opts.body).fields.status.stringValue;return Response.json({});

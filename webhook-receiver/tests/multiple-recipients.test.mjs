@@ -44,6 +44,7 @@ test('two selected fictitious conversations send independently to their own dest
    assert(paused.has(cid));sends.push([input.to,input.text.body]);return Response.json({messages:[{id:'wamid.mock'}]});
   }
   assert.equal(u.hostname,'firestore.googleapis.com');
+  if(u.pathname.endsWith('/whatsapp-test-control/module'))return new Response(null,{status:404});
   if(u.pathname.includes('whatsapp-test-inbox')){
    if(method==='POST'){const key=u.searchParams.get('documentId');if(records.has(key))return new Response(null,{status:409});records.set(key,input.fields);return Response.json({});}
    return Response.json({});

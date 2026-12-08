@@ -22,6 +22,7 @@ globalThis.fetch=async(url,opts)=>{
     return Response.json({messages:[{id:'wamid.outbound.mock'}]});
   }
   if(u.startsWith('https://firestore.googleapis.com/')) {
+    if(new URL(u).pathname.endsWith('/whatsapp-test-control/module'))return new Response(null,{status:404});
     if(u.includes('/whatsapp-test-agent-knowledge/published'))return publishedKnowledge?Response.json({fields:{environment:{stringValue:'test'},knowledgeJson:{stringValue:JSON.stringify(publishedKnowledge)}}}):new Response('',{status:404});
     if(u.includes('/whatsapp-test-human-handoffs')) {
       const target=new URL(u); const id=opts.method==='POST'?target.searchParams.get('documentId'):target.pathname.split('/').pop();
