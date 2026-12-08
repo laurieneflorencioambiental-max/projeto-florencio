@@ -1,7 +1,7 @@
 // Test-only server-to-server endpoint. No browser token or real customer destination.
 import {timingSafeEqual} from 'node:crypto';
-import {getFirestoreToken,replyConfig,pauseFromManualEcho} from './webhook.mjs';
-import {fictionalText,recordInbox,updateInbox,conversationId} from '../lib/inbox.mjs';
+import {getFirestoreToken,replyConfigs,replyConfigForConversation,pauseFromManualEcho} from './webhook.mjs';
+import {fictionalText,recordInbox,updateInbox} from '../lib/inbox.mjs';
 const respond=(status,body)=>Response.json(body,{status,headers:{'cache-control':'no-store'}});
 export default {async fetch(req){
  if(req.method!=='POST')return respond(405,{status:'method_not_allowed'});
@@ -12,9 +12,10 @@ export default {async fetch(req){
  let input;try{const raw=await req.text();if(raw.length>4096)throw Error();input=JSON.parse(raw);}catch{return respond(400,{status:'invalid'});}
  const body=fictionalText(input?.body),id=input?.id,memberUid=input?.memberUid,selectedId=input?.conversationId;
  if(typeof selectedId!=='string'||!/^[a-f0-9]{64}$/.test(selectedId)||!body||typeof id!=='string'||!/^([a-f0-9-]{36})$/.test(id)||!(memberUid===null||(typeof memberUid==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(memberUid))))return respond(400,{status:'invalid'});
- const cfg=replyConfig(),secret=process.env.META_APP_SECRET;
- if(!cfg||!secret)return respond(503,{status:'disabled'});
- if(conversationId(secret,cfg.recipient)!==selectedId)return respond(403,{status:'forbidden'});
+ const secret=process.env.META_APP_SECRET;
+ if(!replyConfigs().length||!secret)return respond(503,{status:'disabled'});
+ const cfg=replyConfigForConversation(selectedId,secret);
+ if(!cfg)return respond(403,{status:'forbidden'});
  let token,marker;
  try{
   token=await getFirestoreToken();
