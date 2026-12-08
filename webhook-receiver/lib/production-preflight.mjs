@@ -12,7 +12,7 @@ const common=[
  'WHATSAPP_LIVE_ENABLED',
  'WHATSAPP_LIVE_FIRESTORE_PROJECT_ID','WHATSAPP_LIVE_FIRESTORE_DATABASE_ID',
  'WHATSAPP_LIVE_FIRESTORE_CLIENT_EMAIL','WHATSAPP_LIVE_FIRESTORE_PRIVATE_KEY',
- 'WHATSAPP_LIVE_BRIDGE_KEY','WHATSAPP_LIVE_CONVERSATION_KEY',
+ 'WHATSAPP_LIVE_BRIDGE_KEY','WHATSAPP_LIVE_CONVERSATION_KEY','WHATSAPP_LIVE_BUDGET_KEY',
  'WHATSAPP_LIVE_HISTORY_IMPORT','WHATSAPP_LIVE_MEDIA_STORAGE',
  'WHATSAPP_LIVE_STORE_MESSAGE_BODY','WHATSAPP_LIVE_TEMPLATES_ENABLED',
  'WHATSAPP_LIVE_AUTOREPLY_ENABLED','WHATSAPP_LIVE_N8N_FORWARD_ENABLED',
@@ -49,7 +49,7 @@ function checkValue(key,value){
  if(key==='WHATSAPP_LIVE_GRAPH_VERSION')return /^v\d{1,2}\.\d+$/.test(value);
  if(key==='WHATSAPP_LIVE_MAX_MONTHLY_ATTEMPTS')return /^[1-9]\d{0,2}$/.test(value)&&Number(value)<=900;
  if(key==='WHATSAPP_LIVE_BILLING_TIMEZONE')return value==='America/Sao_Paulo';
- if(/(?:CONVERSATION_KEY|SIGNUP_STATE_KEY|TOKEN_ENCRYPTION_KEY)$/.test(key))return b64Key(value);
+ if(/(?:BUDGET_KEY|CONVERSATION_KEY|SIGNUP_STATE_KEY|TOKEN_ENCRYPTION_KEY)$/.test(key))return b64Key(value);
  if(key==='WHATSAPP_LIVE_BRIDGE_KEY')return /^[a-f0-9]{64}$/.test(value)&&new Set(value).size>6;
  if(key==='WHATSAPP_LIVE_META_APP_SECRET')return /^[a-f0-9]{32}$/i.test(value)&&new Set(value.toLowerCase()).size>6;
  if(key==='WHATSAPP_LIVE_WEBHOOK_VERIFY_TOKEN')return /^[A-Za-z0-9_-]{32,128}$/.test(value)&&new Set(value).size>6;
@@ -70,10 +70,10 @@ export function productionPreflight(role,env={}){
  for(const key of Object.keys(env))if(key.startsWith('WHATSAPP_TEST_')&&text(env,key))prohibited.push(key);
  if(text(env,'WHATSAPP_WEBHOOK_TEST_ENABLED')==='true')prohibited.push('WHATSAPP_WEBHOOK_TEST_ENABLED');
  // Different functions should not reuse the same signing/encryption key.
- const sensitiveKeys=['WHATSAPP_LIVE_CONVERSATION_KEY','WHATSAPP_LIVE_SIGNUP_STATE_KEY','WHATSAPP_LIVE_TOKEN_ENCRYPTION_KEY'].filter(k=>text(env,k));
+ const sensitiveKeys=['WHATSAPP_LIVE_BUDGET_KEY','WHATSAPP_LIVE_CONVERSATION_KEY','WHATSAPP_LIVE_SIGNUP_STATE_KEY','WHATSAPP_LIVE_TOKEN_ENCRYPTION_KEY'].filter(k=>text(env,k));
  if(new Set(sensitiveKeys.map(k=>text(env,k))).size!==sensitiveKeys.length)invalid.push('WHATSAPP_LIVE_DISTINCT_CRYPTO_KEYS');
  const project=text(env,'WHATSAPP_LIVE_FIRESTORE_PROJECT_ID'),account=text(env,'WHATSAPP_LIVE_FIRESTORE_CLIENT_EMAIL');
  if(project&&account&&!account.endsWith('@'+project+'.iam.gserviceaccount.com'))invalid.push('WHATSAPP_LIVE_FIRESTORE_ACCOUNT_PROJECT');
  return {role,configurationValid:missing.length===0&&invalid.length===0&&prohibited.length===0,
-  activationAllowed:false,missing,invalid,prohibited,remainingGates:['production_adapter_not_implemented','production_iam_not_verified','meta_eligibility_and_billing_not_verified','atomic_send_budget_not_implemented','real_two_contact_pilot_not_validated','explicit_production_approval_required']};
+  activationAllowed:false,missing,invalid,prohibited,remainingGates:['production_adapter_not_implemented','production_iam_not_verified','meta_eligibility_and_billing_not_verified','atomic_send_budget_not_integrated_live','real_two_contact_pilot_not_validated','explicit_production_approval_required']};
 }

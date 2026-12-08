@@ -8,7 +8,7 @@ const base={
  WHATSAPP_LIVE_FIRESTORE_DATABASE_ID:'crm-whatsapp-live',
  WHATSAPP_LIVE_FIRESTORE_CLIENT_EMAIL:'crm-live@synthetic-project.iam.gserviceaccount.com',
  WHATSAPP_LIVE_FIRESTORE_PRIVATE_KEY:generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'}),
- WHATSAPP_LIVE_BRIDGE_KEY:randomBytes(32).toString('hex'),WHATSAPP_LIVE_CONVERSATION_KEY:key(),
+ WHATSAPP_LIVE_BRIDGE_KEY:randomBytes(32).toString('hex'),WHATSAPP_LIVE_CONVERSATION_KEY:key(),WHATSAPP_LIVE_BUDGET_KEY:key(),
  WHATSAPP_LIVE_HISTORY_IMPORT:'false',WHATSAPP_LIVE_MEDIA_STORAGE:'false',WHATSAPP_LIVE_STORE_MESSAGE_BODY:'false',
  WHATSAPP_LIVE_TEMPLATES_ENABLED:'false',WHATSAPP_LIVE_AUTOREPLY_ENABLED:'false',WHATSAPP_LIVE_N8N_FORWARD_ENABLED:'false',
  WHATSAPP_LIVE_MAX_MONTHLY_ATTEMPTS:'900',WHATSAPP_LIVE_BILLING_TIMEZONE:'America/Sao_Paulo',
@@ -24,7 +24,7 @@ test('empty configuration is incomplete and cannot activate',()=>{
  for(const role of ['crm','receiver']){const r=productionPreflight(role);assert.equal(r.configurationValid,false);assert.equal(r.activationAllowed,false);assert(r.missing.length>10);}
 });
 test('structurally valid isolated synthetic configuration still cannot activate',()=>{
- for(const [role,env] of [['crm',crm],['receiver',receiver]]){const r=productionPreflight(role,env);assert.equal(r.configurationValid,true);assert.equal(r.activationAllowed,false);assert(r.remainingGates.includes('explicit_production_approval_required'));for(const k of ['WHATSAPP_LIVE_FIRESTORE_PRIVATE_KEY','WHATSAPP_LIVE_META_APP_SECRET','WHATSAPP_LIVE_BRIDGE_KEY'])assert(!JSON.stringify(r).includes(env[k]));}
+ for(const [role,env] of [['crm',crm],['receiver',receiver]]){const r=productionPreflight(role,env);assert.equal(r.configurationValid,true);assert.equal(r.activationAllowed,false);assert(r.remainingGates.includes('explicit_production_approval_required'));for(const k of ['WHATSAPP_LIVE_FIRESTORE_PRIVATE_KEY','WHATSAPP_LIVE_META_APP_SECRET','WHATSAPP_LIVE_BRIDGE_KEY','WHATSAPP_LIVE_BUDGET_KEY'])assert(!JSON.stringify(r).includes(env[k]));}
 });
 test('reject production enabled, legacy databases, pilot assets, automated or paid campaign configuration',()=>{
  for(const [k,v] of [['WHATSAPP_LIVE_ENABLED','true'],['WHATSAPP_LIVE_FIRESTORE_DATABASE_ID','(default)'],['WHATSAPP_LIVE_FIRESTORE_DATABASE_ID','crm-whatsapp'],['WHATSAPP_LIVE_WABA_ID','1177893114843156'],['WHATSAPP_LIVE_PHONE_NUMBER_ID','1432881259912328'],['WHATSAPP_LIVE_HISTORY_IMPORT','true'],['WHATSAPP_LIVE_STORE_MESSAGE_BODY','true'],['WHATSAPP_LIVE_TEMPLATES_ENABLED','true'],['WHATSAPP_LIVE_AUTOREPLY_ENABLED','true'],['WHATSAPP_LIVE_MAX_MONTHLY_ATTEMPTS','1001']]){
