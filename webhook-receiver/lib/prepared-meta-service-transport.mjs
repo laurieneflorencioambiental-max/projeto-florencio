@@ -1,5 +1,5 @@
 import {createHmac} from 'node:crypto';
-import {validLivePhoneId} from './production-budget.mjs';
+import {validLivePhoneId,validServiceRequestId} from './production-budget.mjs';
 // This is a protocol adapter for fixture use only. There is deliberately no
 // default network function, live token, activation flag or registered route.
 const invalid=()=>{throw Error('META_DRAFT_INVALID');};
@@ -16,6 +16,10 @@ export function deriveProviderMessageKey({correlationSecret,phoneNumberId,provid
  if(!validLivePhoneId(phoneNumberId)||typeof providerMessageId!=='string'||! /^wamid\.[A-Za-z0-9_+=/-]{1,300}$/.test(providerMessageId))return invalid();
  return providerMessageKey(key(correlationSecret),phoneNumberId,providerMessageId);
 }
+export function derivePreparedAttemptKey({correlationSecret,phoneNumberId,conversationKey,requestId}){
+ if(!validLivePhoneId(phoneNumberId)||typeof conversationKey!=='string'||! /^[a-f0-9]{64}$/.test(conversationKey)||!validServiceRequestId(requestId))return invalid();
+ return createHmac('sha256',key(correlationSecret)).update('live-delivery-attempt:'+phoneNumberId+':'+conversationKey+':'+requestId.toLowerCase()).digest('hex');
+}
 async function boundedResponse(response){
  if(!response.body)return null;const reader=response.body.getReader(),parts=[];let size=0;
  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>65536){await reader.cancel();return null;}parts.push(Buffer.from(value));}
@@ -28,6 +32,7 @@ export function createPreparedMetaServiceTransport({mode,phoneNumberId,graphVers
  return async function send(input){
   if(input?.phoneNumberId!==phoneNumberId)return invalid();
   const message=shape(input.message);
+  if(input.callbackKey!==undefined){if(typeof input.callbackKey!=='string'||! /^[a-f0-9]{64}$/.test(input.callbackKey))return invalid();message.biz_opaque_callback_data=input.callbackKey;}
   let res;
   // No redirect following, no automatic retries; ambiguous outcomes remain counted.
   try{res=await request(url,{method:'POST',headers:{Authorization:'Bearer '+fixtureToken,'Content-Type':'application/json'},body:JSON.stringify(message),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});}catch{return {status:'uncertain'};}
@@ -43,3 +48,4 @@ export function createPreparedMetaServiceTransport({mode,phoneNumberId,graphVers
   return {status:'uncertain'};
  };
 }
+

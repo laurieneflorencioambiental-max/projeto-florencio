@@ -36,7 +36,7 @@ export function createIntegratedStagedService({mode,projectId,databaseId,accessT
  const send=createAuthenticatedStagedGateway({expectedOrigin,verifyIdentity,budgetStore,loadAuthorizedConversation,clock,simulateTransport:async input=>{
   const recipient=resolve(input);
   // Shape of a text-only service message; delivered to mock provider only.
-  return simulateProvider({phoneNumberId:input.phoneNumberId,message:{messaging_product:'whatsapp',recipient_type:'individual',to:recipient,type:'text',text:{preview_url:false,body:input.body}}},{conversationKey:input.conversationKey});
+  return simulateProvider({phoneNumberId:input.phoneNumberId,message:{messaging_product:'whatsapp',recipient_type:'individual',to:recipient,type:'text',text:{preview_url:false,body:input.body}}},{conversationKey:input.conversationKey,requestId:input.requestId});
  }});
  const manage=createStagedManagementGateway({expectedOrigin,verifyIdentity,transition,routingAdmin});
  return {receive,send,manage,transition,routingAdmin};

@@ -16,7 +16,7 @@ const provider=`iam.googleapis.com/projects/${IDS.GCP_PROJECT_NUMBER}/locations/
 const root=`/v1/projects/${IDS.GCP_PROJECT_ID}/databases/${IDS.FIRESTORE_DATABASE_ID}/documents`;
 const origin='https://firestore.googleapis.com';
 const fail=()=>{throw Error('LIVE_RUNTIME_UNAVAILABLE');};
-const allowedCollections=new Set(['whatsapp-live-control','whatsapp-live-conversations','whatsapp-live-inbound-events','whatsapp-live-send-reservations','whatsapp-live-send-budget','whatsapp-live-team','whatsapp-live-routing','whatsapp-live-delivery']);
+const allowedCollections=new Set(['whatsapp-live-control','whatsapp-live-conversations','whatsapp-live-inbound-events','whatsapp-live-send-reservations','whatsapp-live-send-budget','whatsapp-live-team','whatsapp-live-routing','whatsapp-live-delivery','whatsapp-live-delivery-index']);
 
 export function inspectLiveOidcConfiguration(env={}) {
  const invalid=Object.entries({...IDS,GCP_AUDIENCE:'https://'+provider,VERCEL_ENV:'production'}).filter(([k,v])=>env[k]!==v).map(([k])=>k);
