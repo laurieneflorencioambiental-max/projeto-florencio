@@ -51,3 +51,9 @@ test('disabled or wrong environment and failed token exchange never invoke Fires
 test('public receiver remains 503 even when options appear enabled',async()=>{
  const r=disabledLiveReceiver({WHATSAPP_LIVE_ENABLED:'true'});assert.equal(r.status,503);assert.deepEqual(await r.json(),{status:'disabled',activationAllowed:false});assert.equal(r.headers.get('cache-control'),'no-store');
 });
+test('prepared Meta composition uses the OIDC session but performs no network or sends during preparation',async()=>{
+ const f=fixture(),runtime=createPreparedLiveRuntime(f.options);let providerCalls=0;
+ const options={...secrets,mode:'simulation',graphVersion:'v27.0',fixtureToken:'fixture-runtime-meta',correlationSecret:Buffer.from(Array.from({length:32},(_,i)=>i+97)).toString('base64'),wabaId:'223456789012345',phoneNumberId:phone,appSecret:'synthetic-signing-only',expectedOrigin:'https://fixture.invalid',verifyIdentity:async()=>{throw Error('fixture');},providerRequest:async()=>{providerCalls++;throw Error('must remain inactive');}};
+ await assert.rejects(runtime.prepareMeta({...options,mode:'live'}),/LIVE_RUNTIME_UNAVAILABLE/);assert.equal(f.counts().exchanges,0);
+ const service=await runtime.prepareMeta(options);assert.equal(service.activationAllowed,false);assert.equal(typeof service.receive,'function');assert.equal(typeof service.send,'function');assert.deepEqual(f.counts(),{exchanges:1,requests:0,commits:0});assert.equal(providerCalls,0);
+});

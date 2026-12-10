@@ -1,6 +1,7 @@
 import {createLiveDraftInboundStore} from './live-draft-inbound-store.mjs';
 import {createBudgetStore} from './production-budget.mjs';
 import {createLiveDraftReader} from './live-draft-reader.mjs';
+import {createPreparedMetaOrchestration} from './prepared-meta-orchestration.mjs';
 
 // Only the independently provisioned receiver is trusted by Google Cloud.
 const IDS=Object.freeze({
@@ -15,7 +16,7 @@ const provider=`iam.googleapis.com/projects/${IDS.GCP_PROJECT_NUMBER}/locations/
 const root=`/v1/projects/${IDS.GCP_PROJECT_ID}/databases/${IDS.FIRESTORE_DATABASE_ID}/documents`;
 const origin='https://firestore.googleapis.com';
 const fail=()=>{throw Error('LIVE_RUNTIME_UNAVAILABLE');};
-const allowedCollections=new Set(['whatsapp-live-control','whatsapp-live-conversations','whatsapp-live-inbound-events','whatsapp-live-send-reservations','whatsapp-live-send-budget','whatsapp-live-team','whatsapp-live-routing']);
+const allowedCollections=new Set(['whatsapp-live-control','whatsapp-live-conversations','whatsapp-live-inbound-events','whatsapp-live-send-reservations','whatsapp-live-send-budget','whatsapp-live-team','whatsapp-live-routing','whatsapp-live-delivery']);
 
 export function inspectLiveOidcConfiguration(env={}) {
  const invalid=Object.entries({...IDS,GCP_AUDIENCE:'https://'+provider,VERCEL_ENV:'production'}).filter(([k,v])=>env[k]!==v).map(([k])=>k);
@@ -67,6 +68,13 @@ export function createPreparedLiveRuntime({env, getOidcToken, externalAccountFac
    // Prepare the same minimal persistence and atomic quota implementation that
    // passed the draft tests. Real invocation remains gated outside this module.
    return Object.freeze({inbound:createLiveDraftInboundStore({...session,conversationSecret,contactSecret}),budget:createBudgetStore({...session,secret:budgetSecret}),readConversation:createLiveDraftReader({...session,conversationKeySecret:conversationSecret,adminUids,includeProtectedContact:false})});
+  },
+  async prepareMeta(options){
+   // This integration is still a fixture-only contract. Actual provider tokens
+   // and enabling flags are rejected by the composition. No HTTP route calls it.
+   if(options?.mode!=='simulation'||typeof options?.providerRequest!=='function'||typeof options?.fixtureToken!=='string'||! /^fixture-[A-Za-z0-9_-]{8,80}$/.test(options.fixtureToken))return fail();
+   const session=await exchange();
+   return createPreparedMetaOrchestration({...options,...session});
   }
  });
 }

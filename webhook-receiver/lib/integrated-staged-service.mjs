@@ -10,11 +10,11 @@ import {createStagedManagementGateway} from './staged-management-gateway.mjs';
 
 // In-memory/fixture composition only. No Meta endpoint, access token, deployment
 // route or live-mode override. The injected provider is a simulation fixture.
-export function createIntegratedStagedService({mode,projectId,databaseId,accessToken,conversationSecret,contactSecret,budgetSecret,adminUids,wabaId,phoneNumberId,appSecret,expectedOrigin,verifyIdentity,request,simulateProvider,clock=Date.now}){
+export function createIntegratedStagedService({mode,projectId,databaseId,accessToken,conversationSecret,contactSecret,budgetSecret,adminUids,wabaId,phoneNumberId,appSecret,expectedOrigin,verifyIdentity,request,simulateProvider,receiptSink,clock=Date.now}){
  if(mode!=='simulation'||typeof simulateProvider!=='function'||new Set([conversationSecret,contactSecret,budgetSecret]).size!==3)throw Error('INTEGRATED_DRAFT_DISABLED');
  const shared={projectId,databaseId,accessToken,request,clock};
  const store=createLiveDraftInboundStore({...shared,conversationSecret,contactSecret});
- const receive=createStagedInboundHandler({mode,wabaId,phoneNumberId,appSecret,store});
+ const receive=createStagedInboundHandler({mode,wabaId,phoneNumberId,appSecret,store,receiptSink});
  const transition=createLiveDraftLifecycle({...shared,mode,conversationSecret,adminUids});
  const routingAdmin=createLiveDraftRoutingAdmin({...shared,mode,conversationSecret,adminUids});
  const reader=createLiveDraftReader({...shared,conversationKeySecret:conversationSecret,adminUids,includeProtectedContact:true});
@@ -36,8 +36,9 @@ export function createIntegratedStagedService({mode,projectId,databaseId,accessT
  const send=createAuthenticatedStagedGateway({expectedOrigin,verifyIdentity,budgetStore,loadAuthorizedConversation,clock,simulateTransport:async input=>{
   const recipient=resolve(input);
   // Shape of a text-only service message; delivered to mock provider only.
-  return simulateProvider({phoneNumberId:input.phoneNumberId,message:{messaging_product:'whatsapp',recipient_type:'individual',to:recipient,type:'text',text:{preview_url:false,body:input.body}}});
+  return simulateProvider({phoneNumberId:input.phoneNumberId,message:{messaging_product:'whatsapp',recipient_type:'individual',to:recipient,type:'text',text:{preview_url:false,body:input.body}}},{conversationKey:input.conversationKey});
  }});
  const manage=createStagedManagementGateway({expectedOrigin,verifyIdentity,transition,routingAdmin});
  return {receive,send,manage,transition,routingAdmin};
 }
+
