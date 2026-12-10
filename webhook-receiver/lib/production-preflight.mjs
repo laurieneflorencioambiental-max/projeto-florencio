@@ -3,6 +3,7 @@
  * reads customer data, calls external services, or enables live operations.
  * Values are validated locally and never returned or printed.
  */
+import {inspectLiveOidcConfiguration} from './live-runtime-oidc.mjs';
 const roles=['crm','receiver'];
 const TEST_ASSETS=new Set(['1177893114843156','1432881259912328','15551532839']);
 const LIVE_ORIGIN='https://crm.grupoflorencio.com.br';
@@ -10,8 +11,6 @@ const LIVE_DB='crm-whatsapp-live';
 const TEST_ACCOUNT='crm-whatsapp@studio-4254367347-1a796.iam.gserviceaccount.com';
 const common=[
  'WHATSAPP_LIVE_ENABLED',
- 'WHATSAPP_LIVE_FIRESTORE_PROJECT_ID','WHATSAPP_LIVE_FIRESTORE_DATABASE_ID',
- 'WHATSAPP_LIVE_FIRESTORE_CLIENT_EMAIL','WHATSAPP_LIVE_FIRESTORE_PRIVATE_KEY',
  'WHATSAPP_LIVE_BRIDGE_KEY','WHATSAPP_LIVE_CONVERSATION_KEY','WHATSAPP_LIVE_BUDGET_KEY','WHATSAPP_LIVE_CONTACT_KEY','WHATSAPP_LIVE_DELIVERY_KEY',
  'WHATSAPP_LIVE_INBOUND_ENABLED','WHATSAPP_LIVE_ROUND_ROBIN_ENABLED','WHATSAPP_LIVE_HISTORY_IMPORT','WHATSAPP_LIVE_MEDIA_STORAGE',
  'WHATSAPP_LIVE_STORE_MESSAGE_BODY','WHATSAPP_LIVE_TEMPLATES_ENABLED',
@@ -19,6 +18,8 @@ const common=[
  'WHATSAPP_LIVE_MAX_MONTHLY_ATTEMPTS','WHATSAPP_LIVE_BILLING_TIMEZONE',
 ];
 const crm=[
+ 'WHATSAPP_LIVE_FIRESTORE_PROJECT_ID','WHATSAPP_LIVE_FIRESTORE_DATABASE_ID',
+ 'WHATSAPP_LIVE_FIRESTORE_CLIENT_EMAIL','WHATSAPP_LIVE_FIRESTORE_PRIVATE_KEY',
  'WHATSAPP_LIVE_CRM_ORIGIN','WHATSAPP_LIVE_ADMIN_UIDS',
  'WHATSAPP_LIVE_META_APP_ID','WHATSAPP_LIVE_META_APP_SECRET',
  'WHATSAPP_LIVE_META_SIGNUP_CONFIG_ID','WHATSAPP_LIVE_GRAPH_VERSION',
@@ -30,6 +31,7 @@ const receiver=[
  'WHATSAPP_LIVE_WEBHOOK_VERIFY_TOKEN','WHATSAPP_LIVE_WABA_ID',
  'WHATSAPP_LIVE_PHONE_NUMBER_ID','WHATSAPP_LIVE_ACCESS_TOKEN',
 ];
+const oidcKeys=['GCP_PROJECT_ID','GCP_PROJECT_NUMBER','GCP_SERVICE_ACCOUNT_EMAIL','GCP_WORKLOAD_IDENTITY_POOL_ID','GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID','GCP_AUDIENCE','FIRESTORE_DATABASE_ID','VERCEL_ENV'];
 const literalFalse=common.filter(k=>/(?:ENABLED|IMPORT|STORAGE|STORE_MESSAGE_BODY)$/.test(k));
 function text(env,k){return typeof env[k]==='string'?env[k].trim():'';}
 function b64Key(value){
@@ -65,6 +67,11 @@ export function productionPreflight(role,env={}){
  const keys=[...new Set([...common,...(role==='crm'?crm:receiver)])];
  const missing=[],invalid=[];
  for(const key of keys){const value=text(env,key);if(!value)missing.push(key);else if(!checkValue(key,value))invalid.push(key);}
+ if(role==='receiver'){
+  const identity=inspectLiveOidcConfiguration(env);
+  for(const key of oidcKeys)if(!text(env,key))missing.push(key);
+  for(const key of identity.invalid)if(!missing.includes(key)&&!invalid.includes(key))invalid.push(key);
+ }
  const prohibited=[];
  // Prevent mixing the known pilot flags/credentials with the future live profile.
  for(const key of Object.keys(env))if(key.startsWith('WHATSAPP_TEST_')&&text(env,key))prohibited.push(key);
@@ -73,7 +80,8 @@ export function productionPreflight(role,env={}){
  const sensitiveKeys=['WHATSAPP_LIVE_DELIVERY_KEY','WHATSAPP_LIVE_CONTACT_KEY','WHATSAPP_LIVE_BUDGET_KEY','WHATSAPP_LIVE_CONVERSATION_KEY','WHATSAPP_LIVE_SIGNUP_STATE_KEY','WHATSAPP_LIVE_TOKEN_ENCRYPTION_KEY'].filter(k=>text(env,k));
  if(new Set(sensitiveKeys.map(k=>text(env,k))).size!==sensitiveKeys.length)invalid.push('WHATSAPP_LIVE_DISTINCT_CRYPTO_KEYS');
  const project=text(env,'WHATSAPP_LIVE_FIRESTORE_PROJECT_ID'),account=text(env,'WHATSAPP_LIVE_FIRESTORE_CLIENT_EMAIL');
- if(project&&account&&!account.endsWith('@'+project+'.iam.gserviceaccount.com'))invalid.push('WHATSAPP_LIVE_FIRESTORE_ACCOUNT_PROJECT');
+ if(role==='crm'&&project&&account&&!account.endsWith('@'+project+'.iam.gserviceaccount.com'))invalid.push('WHATSAPP_LIVE_FIRESTORE_ACCOUNT_PROJECT');
  return {role,configurationValid:missing.length===0&&invalid.length===0&&prohibited.length===0,
-  activationAllowed:false,missing,invalid,prohibited,remainingGates:['production_adapter_not_implemented','production_iam_not_verified','meta_eligibility_and_billing_not_verified','atomic_send_budget_not_integrated_live','real_two_contact_pilot_not_validated','explicit_production_approval_required']};
+  activationAllowed:false,missing,invalid,prohibited,remainingGates:['production_transport_not_activated','runtime_credential_and_send_policy_not_e2e_verified','meta_eligibility_and_billing_not_verified','atomic_send_budget_not_integrated_live','real_two_contact_pilot_not_validated','explicit_production_approval_required']};
 }
+
