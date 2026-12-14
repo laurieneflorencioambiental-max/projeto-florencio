@@ -15,6 +15,52 @@ const statuses={pendente:'Pendente',em_atendimento:'Em atendimento',resolvido:'R
 const reasons={address_insistence:'Insistência pelo endereço',human_requested:'Solicitou atendente humano',unmatched_rule:'Sem regra segura ou conflito',manual_reply:'Resposta manual no WhatsApp'};
 const button='rounded-md border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const field='w-full rounded-md border bg-background p-2 text-sm';
+type Sla24hSample={
+  code:string;sector:string;status:'pendente'|'em_atendimento'|'resolvido';
+  openedAt:number;firstAttendedAt:number|null;escalatedAt:number|null;
+};
+const SLA24H_MS=24*60*60*1000;
+export function previewSla24hState(item:Sla24hSample,now:number):'triagem'|'aguardando'|'atendido'|'nao_confirmado'{
+  if(!Number.isFinite(now)||!Number.isFinite(item.openedAt)||item.openedAt>now)return 'nao_confirmado';
+  if(!['pendente','em_atendimento','resolvido'].includes(item.status))return 'nao_confirmado';
+  if(item.status!=='pendente')return 'atendido';
+  if(item.firstAttendedAt!==null)return Number.isFinite(item.firstAttendedAt)&&item.firstAttendedAt>=item.openedAt&&item.firstAttendedAt<=now?'atendido':'nao_confirmado';
+  const due=item.openedAt+SLA24H_MS;
+  if(now<due)return 'aguardando';
+  return item.escalatedAt!==null&&Number.isFinite(item.escalatedAt)&&item.escalatedAt>=due&&item.escalatedAt<=now?'triagem':'nao_confirmado';
+}
+export function buildSla24hPreview(){
+  const now=Date.UTC(2026,0,2,12),hour=60*60*1000;
+  const samples:Sla24hSample[]=[
+    {code:'Atendimento A',sector:'Financeiro',status:'pendente',openedAt:now-25*hour,firstAttendedAt:null,escalatedAt:now-hour},
+    {code:'Atendimento B',sector:'Agendamento',status:'pendente',openedAt:now-23*hour,firstAttendedAt:null,escalatedAt:null},
+    {code:'Atendimento C',sector:'Documentação',status:'em_atendimento',openedAt:now-26*hour,firstAttendedAt:now-25*hour,escalatedAt:null}
+  ];
+  return samples.map(item=>({code:item.code,sector:item.sector,hours:Math.floor((now-item.openedAt)/hour),state:previewSla24hState(item,now)}));
+}
+
+function Sla24hPreview(){
+  const [show,setShow]=useState(false);
+  const rows=show?buildSla24hPreview():[];
+  const count=rows.filter(row=>row.state==='triagem').length;
+  const labels={triagem:'Triagem necessária',aguardando:'Dentro do prazo',atendido:'Atendimento humano registrado',nao_confirmado:'Alerta não confirmado'};
+  return <section aria-label="Simulação de triagem após 24 horas" className="rounded-md border p-3 space-y-3">
+    <div className="flex flex-wrap justify-between items-center gap-2">
+      <h3 className="font-semibold">Triagem após 24 horas • simulação</h3>
+      <button type="button" className={button} aria-expanded={show} onClick={()=>setShow(previous=>!previous)}>{show?'Ocultar simulação':'Simular alerta de triagem'}</button>
+    </div>
+    <p className="text-xs text-muted-foreground">Agendador real desativado. Os exemplos fictícios são independentes da fila abaixo; nenhuma consulta, gravação ou mensagem é realizada por esta simulação.</p>
+    {show&&<div className="space-y-2">
+      <p role="status" className="rounded-md border border-amber-400 bg-amber-500/10 p-3 font-medium">{count} atendimento fictício acima de 24 horas sem atendimento humano.</p>
+      <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+        <thead><tr>{['Exemplo','Setor','Tempo desde abertura','Situação'].map(label=><th key={label} className="p-2">{label}</th>)}</tr></thead>
+        <tbody>{rows.map(row=><tr key={row.code} className="border-t"><td className="p-2">{row.code}</td><td className="p-2">{row.sector}</td><td className="p-2">{row.hours} h</td><td className="p-2"><span className={row.state==='triagem'?'font-semibold text-amber-700 dark:text-amber-400':''}>{labels[row.state]}</span></td></tr>)}</tbody>
+      </table></div>
+      <p className="text-xs text-muted-foreground">O alerta é apenas interno e não altera o setor ou o responsável.</p>
+    </div>}
+  </section>;
+}
+
 type TeamVersion={members:TestMember[];revision:number};
 type View={moduleEnabled:boolean;module?:{enabled:boolean;revision:number};uid:string;role:'manager'|'member'|'unlinked';member:TestMember|null;team?:TeamVersion;items:TestHandoff[]};
 export function TeamView({user,isUserLoading,auth,isolated=false}:{user:User|null;isUserLoading:boolean;auth:Auth|null;isolated?:boolean}){
@@ -84,6 +130,7 @@ export function TeamView({user,isUserLoading,auth,isolated=false}:{user:User|nul
       {view.member&&<section className="rounded-lg border p-5 space-y-3"><h2 className="text-lg font-semibold">Minha disponibilidade</h2><p>Setores: {view.member.sectors.map(s=>labels[s]).join(', ')}</p><label className="block max-w-xs">Meu status<select className={field} value={view.member.availability} disabled={busy} onChange={e=>void updateAvailability(e.target.value as TeamAvailability)}>{Object.entries(avail).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><p className="text-xs text-muted-foreground">Somente Disponível recebe novos atendimentos. A disponibilidade é declarada manualmente.</p></section>}
       <section className="rounded-lg border p-5 space-y-4"><div className="flex justify-between items-center"><h2 className="text-xl font-semibold">{view.role==='manager'?'Visão geral da fila':'Meus atendimentos'}</h2><button className={button} disabled={busy} onClick={()=>void run(()=>refresh())}>Atualizar</button></div>
       <div role="status" aria-live="polite" className="rounded-md border p-3 font-medium">{view.items.filter(i=>i.status==='pendente').length} atendimento(s) pendente(s) {view.role==='member'?'para você':''}. {notice&&<span className="block text-primary">{notice}</span>}<p className="text-xs text-muted-foreground font-normal">Aviso interno nesta tela, atualizado a cada 30 segundos.</p></div>
+      {view.role==='manager'&&<Sla24hPreview/>}
       <label className="block max-w-xs">Filtrar setor<select className={field} value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">Todos os autorizados</option>{(view.role==='manager'?sectors:(view.member?.sectors??[])).map(s=><option key={s} value={s}>{labels[s]}</option>)}</select></label>
       {visible.length===0?<p>Nenhum atendimento nesta fila.</p>:<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr>{['Setor','Responsável','Motivo','Situação','Ação'].map(x=><th className="p-2" key={x}>{x}</th>)}</tr></thead><tbody>{visible.map(i=><tr key={i.id} className="border-t"><td className="p-2">{labels[i.sector]}</td><td className="p-2">{i.assignee??'Sem responsável'}</td><td className="p-2">{reasons[i.reason]}</td><td className="p-2">{statuses[i.status]}</td><td className="p-2">{i.status==='resolvido'?'Concluído':<button className={button} disabled={busy} onClick={()=>void updateHandoff(i.id,i.status==='pendente'?'em_atendimento':'resolvido')}>{i.status==='pendente'?'Assumir':'Encerrar'}</button>}</td></tr>)}</tbody></table></div>}
       </section></>}
