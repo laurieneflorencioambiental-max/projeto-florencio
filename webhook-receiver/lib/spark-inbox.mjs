@@ -1,6 +1,6 @@
 const project='crm-grupo-florencio-whatsapp';
 const subjectType='urn:ietf:params:oauth:token-type:';
-const audience='//iam.googleapis.com/projects/300182265570/locations/global/workloadIdentityPools/vercel-spark-inbox/providers/preview';
+const audience='//iam.googleapis.com/projects/970761014769/locations/global/workloadIdentityPools/vercel-spark-inbox/providers/preview';
 const identityUrl='https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/crm-spark-inbox-reader@'+project+'.iam.gserviceaccount.com:generateAccessToken';
 const path='projects/'+project+'/databases/(default)/documents/whatsapp-spark-inbox-homologacao';
 const fixtures=Object.freeze({
