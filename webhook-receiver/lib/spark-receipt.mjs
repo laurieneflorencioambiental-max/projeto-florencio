@@ -1,12 +1,10 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
-import {getSparkAccess,sparkProject,sparkRequest} from './spark-identity.mjs';
+import {getSparkAccess} from './spark-identity.mjs';
+import {createSparkReceipt,loadSparkReceipt} from './spark-receipt-store.mjs';
 import {canReadSparkInbox} from './spark-inbox.mjs';
 
 const testWaba='1177893114843156';
 const testPhone='1432881259912328';
-const prefix='projects/'+sparkProject+'/databases/(default)/documents/whatsapp-spark-recebimento';
-const base='https://firestore.googleapis.com/v1/'+prefix;
-const marker='meta_sandbox_message';
 const maxBody=64*1024;
 const iso=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
 const reply=(status,text)=>new Response(text,{status,headers:{'Cache-Control':'private, no-store','Content-Type':'text/plain; charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
@@ -84,10 +82,7 @@ export async function handleSparkReceipt(req,{env,request=fetch,now=Date.now()})
  try{
   const token=await getSparkAccess(req.headers.get('x-vercel-oidc-token'),'ingress',request);
   if(!token)return reply(503,'retry');
-  const url=base+'?documentId=run-'+c.run;
-  const res=await sparkRequest(request,url,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({fields:{
-   kind:{stringValue:marker},receivedAt:{timestampValue:new Date(now).toISOString()},
-  }})});
+  const res=await createSparkReceipt({type:'meta',id:'run-'+c.run,token,at:new Date(now).toISOString(),request});
   if(res.status===409)return reply(200,'already_received');
   return res.ok?reply(200,'received'):reply(503,'retry');
  }catch{return reply(503,'retry');}
@@ -99,15 +94,9 @@ export async function readSparkReceipt({env,oidc,request=fetch,now=Date.now()}){
  try{
   const token=await getSparkAccess(oidc,'ingress',request);
   if(!token)return {code:503,body:{status:'not_configured'}};
-  const id='run-'+c.run;
-  const res=await sparkRequest(request,base+'/'+id+'?mask.fieldPaths=kind&mask.fieldPaths=receivedAt',{
-   method:'GET',headers:{Authorization:'Bearer '+token},
-  });
-  if(res.status===404)return {code:200,body:{status:'waiting',run:c.run}};
-  if(!res.ok)return {code:503,body:{status:'unavailable'}};
-  const d=await res.json();
-  const at=d?.fields?.receivedAt?.timestampValue??'';
-  if(d?.name!==prefix+'/'+id||d?.fields?.kind?.stringValue!==marker||!iso.test(at)||!Number.isFinite(Date.parse(at)))return {code:503,body:{status:'unavailable'}};
-  return {code:200,body:{status:'received',run:c.run,at}};
+  const receipt=await loadSparkReceipt({type:'meta',id:'run-'+c.run,token,request});
+  if(receipt.status==='missing')return {code:200,body:{status:'waiting',run:c.run}};
+  if(receipt.status!=='found')return {code:503,body:{status:'unavailable'}};
+  return {code:200,body:{status:'received',run:c.run,at:receipt.at}};
  }catch{return {code:503,body:{status:'unavailable'}};}
 }
